@@ -395,14 +395,14 @@ function viewAtt() {
   if (!list.length && !extra.length) h += `<div class="empty">In diesem Kurs ist an diesem Datum niemand eingetragen.</div>`;
   const card = (m, guest) => {
     const v = att[m.id] || '';
-    return `<button class="p ${v}" data-act="tick" data-id="${m.id}"><span class="box">${v === 'a' ? '✓' : v === 'e' ? 'E' : ''}</span>
-      <span><span class="nm">${esc(fullName(m))}</span><br><span class="sub">${[
+    return `<button class="p ${v}${m.note ? ' hasnote' : ''}" data-act="tick" data-id="${m.id}"><span class="box">${v === 'a' ? '✓' : v === 'e' ? 'E' : ''}</span>
+      <span class="pbody"><span class="nm">${esc(fullName(m))}</span><br><span class="sub">${[
         ageNote(m, c, ui.attDate),
         guest ? 'Gast' : v === 'e' ? 'entschuldigt' : v === 'a' ? 'anwesend' : '',
-        m.left ? 'gekündigt zum ' + fmt(m.left) : ''].filter(Boolean).join(' · ') || '&nbsp;'}</span></span></button>`;
+        m.left ? 'gekündigt zum ' + fmt(m.left) : ''].filter(Boolean).join(' · ') || '&nbsp;'}</span>${m.note ? `<span class="pnote"><span>${esc(m.note)}</span></span>` : ''}</span></button>`;
   };
   h += `<div class="grid">${list.map(m => card(m, false)).join('')}${extra.map(m => card(m, true)).join('')}</div>
-  <p class="muted" style="margin-top:16px">Antippen: anwesend ✓ → entschuldigt E → leer. Wird sofort gespeichert.</p>`;
+  <p class="muted" style="margin-top:16px">Antippen: anwesend ✓ → entschuldigt E → leer. Wird sofort gespeichert. <b>Lange drücken:</b> Notiz lesen und bearbeiten.</p>`;
   return h;
 }
 function stepDate(n) {
@@ -1170,7 +1170,7 @@ document.addEventListener('click', async e => {
     case 'pickCourse': ui.attCourse = id; render(); break;
     case 'dateStep': stepDate(+b.dataset.n); render(); break;
     case 'dateToday': ui.attDate = today(); render(); break;
-    case 'tick': tick(id); break;
+    case 'tick': if (pressedLong) { pressedLong = false; break; } tick(id); break;
     case 'allPresent': { const s = getSession(true); roster(ui.attCourse, ui.attDate).forEach(m => { if (!s.att[m.id]) s.att[m.id] = 'a'; }); save(); render(); break; }
     case 'delSession': if (await ask('Erfassung für diesen Termin löschen (z. B. weil er ausgefallen ist)?', { ok: 'Termin löschen', danger: true })) { db.sessions = db.sessions.filter(s => s !== findSession(ui.attCourse, ui.attDate)); save(); render(); } break;
     case 'addGuest': guestDialog(); break;
@@ -1208,6 +1208,29 @@ document.addEventListener('click', async e => {
       if (await ask('Wirklich ALLE Daten auf diesem Gerät löschen?', { ok: 'Weiter', danger: true }) && await ask('Letzte Rückfrage: Alle Mitglieder, Kurse und Anwesenheiten werden gelöscht. Das kann nicht rückgängig gemacht werden.', { ok: 'Alles löschen', danger: true })) { db = empty(); save(); render(); toast('Alles gelöscht'); } break;
   }
 });
+// Notiz direkt aus der Anwesenheit: lange auf eine Kachel drücken
+function noteDialog(id) {
+  const m = member(id); if (!m) return;
+  openDialog(`<h2>Notiz – ${esc(fullName(m))}</h2>
+    <label class="f">Notiz<textarea name="note" rows="5">${esc(m.note || '')}</textarea></label>
+    <div class="acts">${m.note ? '<button class="btn bad" value="clear" formnovalidate>Erledigt – Notiz löschen</button><span class="grow"></span>' : ''}
+      <button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Speichern</button></div>`,
+  (d, act) => { m.note = act === 'clear' ? '' : d.note.trim(); toast(act === 'clear' ? 'Notiz gelöscht' : 'Notiz gespeichert'); });
+}
+let pressTimer = null, pressedLong = false;
+document.addEventListener('pointerdown', e => {
+  const card = e.target.closest('.p[data-act=tick]'); if (!card) return;
+  pressedLong = false; clearTimeout(pressTimer);
+  pressTimer = setTimeout(() => { pressedLong = true; noteDialog(card.dataset.id); }, 550);
+});
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave', 'scroll']) document.addEventListener(ev, () => clearTimeout(pressTimer), true);
+// Rechtsklick am PC bzw. Kontextmenü beim langen Drücken: Notiz statt Browsermenü
+document.addEventListener('contextmenu', e => {
+  const card = e.target.closest('.p[data-act=tick]'); if (!card) return;
+  e.preventDefault(); clearTimeout(pressTimer);
+  if (!$('#dlg').open) noteDialog(card.dataset.id); // jeder neue Fingerdruck setzt pressedLong wieder zurück
+});
+
 function guestDialog() {
   const s = findSession(ui.attCourse, ui.attDate);
   const onList = new Set([...roster(ui.attCourse, ui.attDate).map(m => m.id), ...Object.keys(s ? s.att : {})]);
