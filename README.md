@@ -41,7 +41,14 @@ Das Fenster muss offen bleiben, solange abgeglichen werden soll.
 - **Ohne Server** funktioniert die App weiter wie bisher, nur auf dem einen Gerät. Sicherung dann über **Daten → Sicherung herunterladen**.
 
 ## Excel-Import
-In Excel **Datei → Speichern unter → CSV UTF-8**. Erkannte Spalten: **Nachname** (Pflicht), Vorname, Kurs (mehrere mit Komma), Eintritt, Austritt, Telefon, E-Mail. Danach in der App unter **Daten → CSV-Datei wählen** importieren.
+Jedes Tabellenblatt (ein Kurs) in Excel einzeln speichern: **Datei → Speichern unter → CSV UTF-8 (durch Trennzeichen getrennt)**. Dann in der App unter **Daten → CSV-Dateien wählen** alle Dateien auf einmal auswählen.
+
+- Erkannt werden **Name/Nachname** (Pflicht), Vorname, E-Mail, Telefon, Geburtsdatum (z. B. „Geb. Datum“), Eintritt, Austritt, Notizen und optional eine Spalte Kurs.
+- Die Kopfzeile darf weiter unten stehen. Der Text darüber, z. B. „Mini KiSS 1 ab 2j Mittwoch“, wird als Kursname vorgeschlagen. Wochentag, Uhrzeit und Mindestalter werden daraus übernommen.
+- Text in Spalten ohne Überschrift (Randnotizen) landet in der Notiz der Person.
+- Spalten wie „Alter“ und die Datumsspalten für die Anwesenheit werden ignoriert. Das Alter rechnet die App selbst aus dem Geburtsdatum.
+- Wer schon da ist (gleicher Vor- und Nachname), wird nicht doppelt angelegt, sondern nur dem weiteren Kurs zugeordnet.
+- Unter **Kurse** eine Altersgrenze („Alter bis“) eintragen: Kinder darüber werden rot markiert.
 
 ## Für Änderungen am Code
 Reines HTML/JavaScript ohne Build-Schritt; der Server nutzt nur die Python-Standardbibliothek. Bei Änderungen an den App-Dateien die Cache-Version in `sw.js` erhöhen.

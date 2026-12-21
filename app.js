@@ -225,6 +225,18 @@ const enrActive = (e, d) => e.from <= d && (!e.to || d <= e.to);
 const inRange = (d, s, e) => !!d && d >= s && d <= e;
 const courseLabel = c => c ? c.name : '(gelöschter Kurs)';
 const courseSub = c => [c.day !== '' && c.day != null ? DAYS[c.day] : '', c.time, c.trainer].filter(Boolean).join(' · ');
+function age(bd, at = today()) {
+  if (!bd) return null;
+  let a = +at.slice(0, 4) - +bd.slice(0, 4);
+  if (at.slice(5) < bd.slice(5)) a--;
+  return a;
+}
+function ageRange(c) {
+  const lo = c.ageMin === '' || c.ageMin == null ? null : c.ageMin, hi = c.ageMax === '' || c.ageMax == null ? null : c.ageMax;
+  return lo != null && hi != null ? `${lo}–${hi} J.` : lo != null ? `ab ${lo} J.` : hi != null ? `bis ${hi} J.` : '';
+}
+// Zu alt für den Kurs? (Geburtsdatum bekannt und über der Altersgrenze)
+const tooOld = (m, c, at = today()) => { const a = age(m.birthDate, at); return a != null && c && c.ageMax !== '' && c.ageMax != null && a > +c.ageMax; };
 const activeCourses = () => db.courses.filter(c => !c.archived).sort((a, b) => ((a.day ?? 9) - (b.day ?? 9)) || (a.time || '').localeCompare(b.time || '') || a.name.localeCompare(b.name, 'de'));
 
 function enrolledIds(courseId, d) {
@@ -305,7 +317,10 @@ function viewAtt() {
   const card = (m, guest) => {
     const v = att[m.id] || '';
     return `<button class="p ${v}" data-act="tick" data-id="${m.id}"><span class="box">${v === 'a' ? '✓' : v === 'e' ? 'E' : ''}</span>
-      <span><span class="nm">${esc(fullName(m))}</span><br><span class="sub">${guest ? 'Gast' : v === 'e' ? 'entschuldigt' : v === 'a' ? 'anwesend' : '&nbsp;'}${m.left ? ' · gekündigt zum ' + fmt(m.left) : ''}</span></span></button>`;
+      <span><span class="nm">${esc(fullName(m))}</span><br><span class="sub">${[
+        m.birthDate ? (tooOld(m, c, ui.attDate) ? `<b style="color:var(--bad)">${age(m.birthDate, ui.attDate)} J. – über Altersgrenze</b>` : age(m.birthDate, ui.attDate) + ' J.') : '',
+        guest ? 'Gast' : v === 'e' ? 'entschuldigt' : v === 'a' ? 'anwesend' : '',
+        m.left ? 'gekündigt zum ' + fmt(m.left) : ''].filter(Boolean).join(' · ') || '&nbsp;'}</span></span></button>`;
   };
   h += `<div class="grid">${list.map(m => card(m, false)).join('')}${extra.map(m => card(m, true)).join('')}</div>
   <p class="muted" style="margin-top:16px">Antippen: anwesend ✓ → entschuldigt E → leer. Wird sofort gespeichert.</p>`;
@@ -348,11 +363,11 @@ function viewMem() {
     <select id="memCourse"><option value="">Alle Kurse</option>${activeCourses().map(c => `<option value="${c.id}" ${ui.memCourse === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
     <button class="btn pri" data-act="memNew">+ Mitglied</button></div>`;
   if (!ms.length) return h + `<div class="empty">Keine Einträge.</div>`;
-  h += `<div class="tw"><table><thead><tr><th>Name</th><th>Kurs(e)</th><th>Eintritt</th><th>Status</th><th class="noprint"></th></tr></thead><tbody>`;
+  h += `<div class="tw"><table><thead><tr><th>Name</th><th>Alter</th><th>Kurs(e)</th><th>Eintritt</th><th>Status</th><th class="noprint"></th></tr></thead><tbody>`;
   for (const m of ms) {
-    const cs = currentEnrollments(m, d).map(e => `<span class="tag">${esc(courseLabel(course(e.courseId)))}</span>`).join('') || '<span class="muted">–</span>';
+    const cs = currentEnrollments(m, d).map(e => { const c = course(e.courseId); return `<span class="tag ${tooOld(m, c) ? 'bad' : ''}" ${tooOld(m, c) ? 'title="über der Altersgrenze des Kurses"' : ''}>${esc(courseLabel(c))}</span>`; }).join('') || '<span class="muted">–</span>';
     const st = status(m, d);
-    h += `<tr><td><b>${esc(fullName(m))}</b>${m.phone ? `<br><span class="muted">${esc(m.phone)}</span>` : ''}</td><td>${cs}</td><td>${fmt(m.joined)}</td><td>${st.html}</td>
+    h += `<tr><td><b>${esc(fullName(m))}</b>${m.phone ? `<br><span class="muted">${esc(m.phone)}</span>` : ''}</td><td>${m.birthDate ? `${age(m.birthDate)} J.<br><span class="muted">${fmt(m.birthDate)}</span>` : ''}</td><td>${cs}</td><td>${fmt(m.joined)}</td><td>${st.html}</td>
       <td class="noprint" style="white-space:nowrap">
         <button class="btn sm" data-act="memEdit" data-id="${m.id}">Bearbeiten</button>
         ${st.k === 'gast' ? `<button class="btn sm pri" data-act="memMove" data-id="${m.id}">Anmelden</button>` : ''}
@@ -384,15 +399,16 @@ function openDialog(html, onSubmit) {
 }
 
 function memDialog(id) {
-  const m = id ? member(id) : { firstName: '', lastName: '', phone: '', email: '', joined: today(), note: '' };
+  const m = id ? member(id) : { firstName: '', lastName: '', phone: '', email: '', birthDate: '', joined: today(), note: '' };
   const hist = id ? db.enrollments.filter(e => e.memberId === id).sort((a, b) => a.from.localeCompare(b.from)) : [];
   openDialog(`<h2>${id ? 'Mitglied bearbeiten' : 'Neues Mitglied'}</h2>
     <div class="row"><label class="f">Vorname<input name="firstName" value="${esc(m.firstName)}"></label>
     <label class="f">Nachname<input name="lastName" value="${esc(m.lastName)}" required></label></div>
     <div class="row"><label class="f">Telefon<input name="phone" type="tel" value="${esc(m.phone)}"></label>
     <label class="f">E-Mail<input name="email" type="email" value="${esc(m.email)}"></label></div>
-    <div class="row"><label class="f">Eintritt<input name="joined" type="date" value="${m.joined || ''}"></label>
-    ${id ? '' : `<label class="f">Kurs<select name="courseId">${courseOptions('', true)}</select></label>`}</div>
+    <div class="row"><label class="f">Geburtsdatum<input name="birthDate" type="date" value="${m.birthDate || ''}"></label>
+    <label class="f">Eintritt<input name="joined" type="date" value="${m.joined || ''}"></label></div>
+    ${id ? '' : `<label class="f">Kurs<select name="courseId">${courseOptions('', true)}</select></label>`}
     <label class="f">Notiz<textarea name="note" rows="2">${esc(m.note)}</textarea></label>
     ${hist.length ? `<div><b>Kurs-Verlauf</b><br>${hist.map(e => `<span class="tag">${esc(courseLabel(course(e.courseId)))}: ${fmt(e.from)} – ${e.to ? fmt(e.to) : 'heute'}</span>`).join(' ')}</div>` : ''}
     <div class="acts">${id ? '<button class="btn bad" value="delete" formnovalidate>Löschen</button><span class="grow"></span>' : ''}
@@ -405,7 +421,7 @@ function memDialog(id) {
       db.sessions.forEach(s => delete s.att[id]);
       toast('Gelöscht'); return;
     }
-    const fields = { firstName: d.firstName.trim(), lastName: d.lastName.trim(), phone: d.phone.trim(), email: d.email.trim(), joined: d.joined, note: d.note.trim() };
+    const fields = { firstName: d.firstName.trim(), lastName: d.lastName.trim(), phone: d.phone.trim(), email: d.email.trim(), birthDate: d.birthDate, joined: d.joined, note: d.note.trim() };
     if (id) { Object.assign(m, fields); toast('Gespeichert'); return; }
     const nm = { id: uid(), ...fields, left: null, cancelledOn: null, cancelReason: '' };
     db.members.push(nm);
@@ -474,8 +490,8 @@ function viewCrs() {
   const cs = [...activeCourses(), ...db.courses.filter(c => c.archived)];
   let h = `<h2>Kurse</h2><div class="bar"><span class="grow"></span><button class="btn pri" data-act="crsNew">+ Kurs</button></div>`;
   if (!cs.length) return h + `<div class="empty">Noch keine Kurse.</div>`;
-  h += `<div class="tw"><table><thead><tr><th>Kurs</th><th>Tag / Zeit</th><th>Trainer/in</th><th class="n">Teilnehmer</th><th></th></tr></thead><tbody>`;
-  for (const c of cs) h += `<tr><td><b>${esc(c.name)}</b>${c.archived ? ' <span class="tag">archiviert</span>' : ''}</td><td>${c.day !== '' && c.day != null ? DAYS[c.day] : '–'} ${esc(c.time || '')}</td><td>${esc(c.trainer || '')}</td><td class="n">${roster(c.id, d).length}</td>
+  h += `<div class="tw"><table><thead><tr><th>Kurs</th><th>Tag / Zeit</th><th>Alter</th><th>Trainer/in</th><th class="n">Teilnehmer</th><th></th></tr></thead><tbody>`;
+  for (const c of cs) h += `<tr><td><b>${esc(c.name)}</b>${c.archived ? ' <span class="tag">archiviert</span>' : ''}</td><td>${c.day !== '' && c.day != null ? DAYS[c.day] : '–'} ${esc(c.time || '')}</td><td>${esc(ageRange(c))}</td><td>${esc(c.trainer || '')}</td><td class="n">${roster(c.id, d).length}${(() => { const n = roster(c.id, d).filter(m => tooOld(m, c)).length; return n ? `<br><span class="tag bad">${n} über Altersgrenze</span>` : ''; })()}</td>
     <td><button class="btn sm" data-act="crsEdit" data-id="${c.id}">Bearbeiten</button></td></tr>`;
   return h + `</tbody></table></div>`;
 }
@@ -487,12 +503,14 @@ function crsDialog(id) {
     <div class="row"><label class="f">Wochentag<select name="day"><option value="">unregelmäßig</option>${[1, 2, 3, 4, 5, 6, 0].map(i => `<option value="${i}" ${String(c.day) === String(i) ? 'selected' : ''}>${DAYS[i]}</option>`).join('')}</select></label>
     <label class="f">Uhrzeit<input name="time" type="time" value="${esc(c.time)}"></label></div>
     <label class="f">Trainer/in<input name="trainer" value="${esc(c.trainer)}"></label>
+    <div class="row"><label class="f">Alter von (Jahre, optional)<input name="ageMin" type="number" min="0" max="120" inputmode="numeric" value="${c.ageMin ?? ''}"></label>
+    <label class="f">Alter bis (Jahre, optional)<input name="ageMax" type="number" min="0" max="120" inputmode="numeric" value="${c.ageMax ?? ''}"></label></div>
     ${id ? `<label><input type="checkbox" name="archived" ${c.archived ? 'checked' : ''} style="min-height:auto"> Archiviert (Kurs läuft nicht mehr)</label>` : ''}
     <div class="acts">${id && !used ? '<button class="btn bad" value="delete" formnovalidate>Löschen</button><span class="grow"></span>' : ''}
       <button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Speichern</button></div>`,
   (d, act) => {
     if (act === 'delete') { db.courses = db.courses.filter(x => x.id !== id); return; }
-    const f = { name: d.name.trim(), day: d.day === '' ? '' : +d.day, time: d.time, trainer: d.trainer.trim(), archived: !!d.archived };
+    const f = { name: d.name.trim(), day: d.day === '' ? '' : +d.day, time: d.time, trainer: d.trainer.trim(), ageMin: d.ageMin === '' ? '' : +d.ageMin, ageMax: d.ageMax === '' ? '' : +d.ageMax, archived: !!d.archived };
     if (id) Object.assign(c, f); else db.courses.push({ id: uid(), ...f });
     toast('Gespeichert');
   });
@@ -643,41 +661,86 @@ function parseDate(v) {
   if (/^\d{5}$/.test(v)) { const d = new Date(Date.UTC(1899, 11, 30) + (+v) * 864e5); return d.toISOString().slice(0, 10); }
   return '';
 }
-async function importMembers(text) {
+const normHead = h => String(h).trim().toLowerCase().replace(/[^a-zäöüß]/g, '');
+const H = {
+  first: ['vorname', 'rufname'], last: ['nachname', 'name', 'familienname', 'zuname'], course: ['kurs', 'gruppe', 'kurse'],
+  joined: ['eintritt', 'eintrittsdatum', 'seit', 'beginn', 'mitgliedseit'], left: ['austritt', 'austrittsdatum', 'kündigungzum', 'kuendigungzum'],
+  phone: ['telefon', 'tel', 'handy', 'mobil', 'telefonnummer', 'handynummer', 'mobilnummer'], email: ['email', 'mail', 'emailadresse'],
+  birth: ['geburtsdatum', 'gebdatum', 'geboren', 'geburtstag', 'gebdat'], note: ['notiz', 'notizen', 'bemerkung', 'bemerkungen', 'hinweis']
+};
+// Liest eine Excel-CSV: Kopfzeile darf weiter unten stehen, darüber ggf. der Kursname.
+function readSheet(text, fileName) {
+  const rows = parseCsv(text);
+  const hi = rows.slice(0, 15).findIndex(r => r.some(c => H.last.includes(normHead(c))));
+  if (hi < 0) return { error: `In „${fileName}“ wurde keine Spalte „Nachname“ oder „Name“ gefunden.` };
+  const head = rows[hi].map(normHead);
+  const ci = {}; for (const [k, names] of Object.entries(H)) ci[k] = head.findIndex(h => names.includes(h));
+  const title = rows.slice(0, hi).map(r => r.find(c => c.trim())).filter(Boolean).join(' ').trim() || fileName.replace(/\.[^.]+$/, '');
+  const get = (r, i) => i >= 0 ? (r[i] || '').trim() : '';
+  const loose = head.map((h, i) => h ? -1 : i).filter(i => i >= 0); // Spalten ohne Überschrift, z. B. Randnotizen
+  const people = [], skipped = [];
+  for (const r of rows.slice(hi + 1)) {
+    let first = get(r, ci.first), last = get(r, ci.last);
+    if (ci.first < 0 && last.includes(',')) [last, first] = last.split(',').map(x => x.trim());
+    if (!last) { if (r.some(c => c.trim())) skipped.push(r.filter(c => c.trim()).join(' ')); continue; }
+    people.push({ first, last, course: get(r, ci.course), joined: parseDate(get(r, ci.joined)), left: parseDate(get(r, ci.left)),
+      phone: get(r, ci.phone), email: get(r, ci.email), birthDate: parseDate(get(r, ci.birth)), note: [get(r, ci.note), ...loose.map(i => get(r, i))].filter(Boolean).join(' · ') });
+  }
+  return { title, people, skipped, hasCourse: ci.course >= 0 };
+}
+function askCourse(file, title, n) {
+  return new Promise(res => {
+    const d = $('#ask');
+    d.innerHTML = `<form method="dialog"><p style="margin:0"><b>${esc(file)}</b>: ${n} Personen, keine Spalte „Kurs“. In welchen Kurs sollen sie?</p>
+      <label class="f">Kursname<input id="askCourse" list="askCourses" value="${esc(title)}"></label>
+      <datalist id="askCourses">${db.courses.map(c => `<option value="${esc(c.name)}">`).join('')}</datalist>
+      <div class="acts"><button class="btn pri" value="yes" style="order:2">Übernehmen</button><button class="btn" value="no">Datei überspringen</button></div></form>`;
+    d.onclose = () => res(d.returnValue === 'yes' ? $('#askCourse').value.trim() : null);
+    d.returnValue = ''; d.showModal();
+    setTimeout(() => $('#askCourse').select(), 50);
+  });
+}
+// Wochentag, Uhrzeit und Mindestalter aus einem Kurstitel wie „Mini KiSS 1 ab 2j Mittwoch 16:00“
+function courseFromTitle(name) {
+  const t = name.toLowerCase();
+  const day = DAYS.findIndex(d => t.includes(d.toLowerCase()));
+  const time = (name.match(/\b([01]?\d|2[0-3])[:.]([0-5]\d)\b/) || []);
+  const range = t.match(/(\d{1,2})\s*[-–]\s*(\d{1,2})\s*j/), ab = t.match(/ab\s*(\d{1,2})\s*j/);
+  return { id: uid(), name, day: day >= 0 ? day : '', time: time[0] ? `${pad(time[1])}:${time[2]}` : '', trainer: '',
+    ageMin: range ? +range[1] : ab ? +ab[1] : '', ageMax: range ? +range[2] : '', archived: false };
+}
+async function importFiles(files) {
   if (db.sample) {
     if (!(await ask('Gerade sind Beispieldaten geladen. Diese werden vor dem Import entfernt.', { ok: 'Entfernen und importieren' }))) return;
     db = empty();
   }
-  const rows = parseCsv(text);
-  if (rows.length < 2) { say('Die Datei enthält keine Datenzeilen.'); return; }
-  const head = rows[0].map(h => h.trim().toLowerCase().replace(/[^a-zäöüß]/g, ''));
-  const col = (...names) => head.findIndex(h => names.includes(h));
-  const ci = { first: col('vorname'), last: col('nachname', 'name', 'familienname', 'zuname'), course: col('kurs', 'gruppe', 'kurse'), joined: col('eintritt', 'eintrittsdatum', 'seit', 'beginn', 'mitgliedseit'),
-    phone: col('telefon', 'tel', 'handy', 'mobil', 'telefonnummer'), email: col('email', 'mail'), left: col('austritt', 'austrittsdatum', 'kündigungzum', 'kuendigungzum') };
-  if (ci.last < 0) { say('Spalte "Nachname" (oder "Name") nicht gefunden.\nGefundene Spalten: ' + rows[0].join(', ')); return; }
-  let nNew = 0, nEnr = 0, nCrs = 0, nSkip = 0;
-  const get = (r, i) => i >= 0 ? (r[i] || '').trim() : '';
-  for (const r of rows.slice(1)) {
-    let first = get(r, ci.first), last = get(r, ci.last);
-    if (!last) { nSkip++; continue; }
-    if (ci.first < 0 && last.includes(',')) [last, first] = last.split(',').map(x => x.trim());
-    let m = db.members.find(x => x.lastName.toLowerCase() === last.toLowerCase() && (x.firstName || '').toLowerCase() === first.toLowerCase());
-    const joined = parseDate(get(r, ci.joined));
-    if (!m) {
-      const left = parseDate(get(r, ci.left));
-      m = { id: uid(), firstName: first, lastName: last, phone: get(r, ci.phone), email: get(r, ci.email), joined, note: '', left: left || null, cancelledOn: null, cancelReason: '' };
-      db.members.push(m); nNew++;
-    }
-    for (const cname of get(r, ci.course).split(/[,/+]/).map(x => x.trim()).filter(Boolean)) {
-      let c = db.courses.find(x => x.name.toLowerCase() === cname.toLowerCase());
-      if (!c) { c = { id: uid(), name: cname, day: '', time: '', trainer: '', archived: false }; db.courses.push(c); nCrs++; }
-      if (!db.enrollments.some(e => e.memberId === m.id && e.courseId === c.id && !e.to)) {
-        db.enrollments.push({ id: uid(), memberId: m.id, courseId: c.id, from: m.joined || joined || '2000-01-01', to: m.left || null, reason: 'neu' }); nEnr++;
+  const lines = []; let nNew = 0, nEnr = 0, nCrs = 0;
+  for (const f of files) {
+    const sh = readSheet(await f.text(), f.name);
+    if (sh.error) { lines.push('✗ ' + sh.error); continue; }
+    let fixed = null;
+    if (!sh.hasCourse) { fixed = await askCourse(f.name, sh.title, sh.people.length); if (!fixed) { lines.push(`– ${f.name}: übersprungen`); continue; } }
+    let a = 0, e = 0;
+    for (const p of sh.people) {
+      let m = db.members.find(x => x.lastName.toLowerCase() === p.last.toLowerCase() && (x.firstName || '').toLowerCase() === p.first.toLowerCase());
+      if (!m) {
+        m = { id: uid(), firstName: p.first, lastName: p.last, phone: p.phone, email: p.email, birthDate: p.birthDate, joined: p.joined, note: p.note, left: p.left || null, cancelledOn: null, cancelReason: '' };
+        db.members.push(m); nNew++; a++;
+      } else {
+        for (const [k, v] of [['phone', p.phone], ['email', p.email], ['birthDate', p.birthDate], ['note', p.note]]) if (v && !m[k]) m[k] = v;
+      }
+      for (const cname of (fixed ? [fixed] : p.course.split(/[,/+]/)).map(x => x.trim()).filter(Boolean)) {
+        let c = db.courses.find(x => x.name.toLowerCase() === cname.toLowerCase());
+        if (!c) { c = courseFromTitle(cname); db.courses.push(c); nCrs++; }
+        if (!db.enrollments.some(x => x.memberId === m.id && x.courseId === c.id && !x.to)) {
+          db.enrollments.push({ id: uid(), memberId: m.id, courseId: c.id, from: m.joined || p.joined || '2000-01-01', to: m.left || null, reason: 'neu' }); nEnr++; e++;
+        }
       }
     }
+    lines.push(`✓ ${fixed || f.name}: ${sh.people.length} Personen (${a} neu, ${e} Kurszuordnungen)${sh.skipped.length ? `, ${sh.skipped.length} Zeile${sh.skipped.length > 1 ? 'n' : ''} ohne Namen ignoriert` : ''}`);
   }
   save(); render();
-  say(`Import fertig:\n${nNew} neue Mitglieder\n${nEnr} Kurszuordnungen\n${nCrs} neue Kurse${nSkip ? `\n${nSkip} Zeilen ohne Nachname übersprungen` : ''}${nCrs ? '\n\nBitte unter "Kurse" noch Wochentag und Uhrzeit ergänzen.' : ''}`);
+  say(`Import fertig\n\n${lines.join('\n')}\n\nGesamt: ${nNew} neue Personen, ${nEnr} Kurszuordnungen, ${nCrs} neue Kurse.${nCrs ? '\n\nBitte unter „Kurse“ Wochentag, Uhrzeit und Altersgrenzen prüfen.' : ''}`);
 }
 
 // ---------- Daten ----------
@@ -702,8 +765,9 @@ function viewDat() {
     ${navigator.canShare ? '<button class="btn" data-act="share">Sicherung teilen (Drive, Mail…)</button>' : ''}
     <label class="btn">Sicherung wiederherstellen<input type="file" accept=".json,application/json" id="restoreFile" hidden></label></div></div>
   <div class="card"><h3 style="margin-top:0">Aus Excel übernehmen</h3>
-    <p>In Excel: <i>Datei → Speichern unter → CSV UTF-8 (durch Trennzeichen getrennt)</i>. Erkannte Spalten: <b>Nachname</b> (Pflicht), Vorname, Kurs (mehrere mit Komma), Eintritt, Austritt, Telefon, E-Mail. Bereits vorhandene Namen werden nicht doppelt angelegt.</p>
-    <div class="bar"><label class="btn pri">CSV-Datei wählen<input type="file" accept=".csv,text/csv,text/plain" id="csvFile" hidden></label>
+    <p>In Excel jedes Tabellenblatt (= ein Kurs) einzeln speichern: <i>Datei → Speichern unter → CSV UTF-8 (durch Trennzeichen getrennt)</i>. Danach alle CSV-Dateien auf einmal auswählen.</p>
+    <p class="muted">Erkannt werden <b>Name/Nachname</b> (Pflicht), Vorname, E-Mail, Telefon, Geburtsdatum, Eintritt, Austritt, Notizen und optional Kurs. Die Kopfzeile darf weiter unten stehen; der Text darüber (z. B. „Mini KiSS 1 ab 2j Mittwoch“) wird als Kursname vorgeschlagen, Wochentag und Mindestalter werden daraus übernommen. Spalten wie Alter oder Datumsspalten werden ignoriert. Vorhandene Namen werden nicht doppelt angelegt.</p>
+    <div class="bar"><label class="btn pri">CSV-Dateien wählen<input type="file" accept=".csv,text/csv,text/plain" id="csvFile" multiple hidden></label>
     <button class="btn" data-act="csvTemplate">Vorlage herunterladen</button></div></div>
   <div class="card"><h3 style="margin-top:0">Export</h3>
     <div class="bar"><button class="btn" data-act="exportMembers">Mitgliederliste als CSV</button></div></div>
@@ -729,9 +793,10 @@ function sampleData() {
   const d0 = empty();
   db = d0;
   const C = [
-    ['Seniorengymnastik', 1, '10:00', 'Helga'], ['Kinderturnen 4–6 J.', 1, '15:30', 'Jana'], ['Eltern-Kind-Turnen', 2, '10:00', 'Jana'],
-    ['Yoga', 3, '19:00', 'Mira'], ['Rückenfit', 4, '18:00', 'Tobias'], ['Zumba', 5, '18:30', 'Lea']
-  ].map(([name, day, time, trainer]) => ({ id: uid(), name, day, time, trainer, archived: false }));
+    ['Seniorengymnastik', 1, '10:00', 'Helga', 60, ''], ['Kinderturnen 4–6 J.', 1, '15:30', 'Jana', 4, 6], ['Eltern-Kind-Turnen', 2, '10:00', 'Jana', 1, 3],
+    ['Yoga', 3, '19:00', 'Mira', 16, ''], ['Rückenfit', 4, '18:00', 'Tobias', 18, ''], ['Zumba', 5, '18:30', 'Lea', 14, '']
+  ].map(([name, day, time, trainer, ageMin, ageMax]) => ({ id: uid(), name, day, time, trainer, ageMin, ageMax, archived: false }));
+  const BIRTH = [['1944-01-01', '1962-12-31'], ['2019-06-01', '2022-12-31'], ['2022-06-01', '2025-06-30'], ['1965-01-01', '2002-12-31'], ['1955-01-01', '1995-12-31'], ['1975-01-01', '2008-12-31']];
   d0.courses = C;
   const FIRST = ['Anna', 'Ben', 'Clara', 'David', 'Emma', 'Felix', 'Greta', 'Hannah', 'Ida', 'Jonas', 'Karla', 'Leon', 'Mia', 'Noah', 'Olivia', 'Paul', 'Rosa', 'Samuel', 'Tilda', 'Uwe', 'Vera', 'Wilhelm', 'Yara', 'Zoe', 'Brigitte', 'Dieter', 'Elke', 'Gerd', 'Heike', 'Karin', 'Monika', 'Petra', 'Renate', 'Sabine', 'Thomas', 'Ursula', 'Lina', 'Mats', 'Nele', 'Ole', 'Pia', 'Theo', 'Ella', 'Finn', 'Luisa', 'Milan', 'Sophie', 'Erik'];
   const LAST = ['Becker', 'Schulz', 'Hoffmann', 'Koch', 'Richter', 'Klein', 'Wolf', 'Neumann', 'Schwarz', 'Zimmermann', 'Braun', 'Krüger', 'Hartmann', 'Lange', 'Werner', 'Krause', 'Lehmann', 'Köhler', 'Maier', 'Huber', 'Kaiser', 'Fuchs', 'Peters', 'Lang', 'Scholz', 'Möller', 'Weiß', 'Jung', 'Hahn', 'Vogel', 'Friedrich', 'Keller', 'Günther', 'Frank', 'Berger', 'Winkler', 'Roth', 'Beck', 'Lorenz', 'Baumann', 'Albrecht', 'Simon', 'Ludwig', 'Böhm', 'Winter', 'Kraus', 'Martin', 'Schuster'];
@@ -746,7 +811,7 @@ function sampleData() {
   C.forEach((c, i) => {
     for (let k = 0; k < want[i]; k++) {
       const joined = rnd() < .65 ? randDate('2022-01-01', '2025-12-31') : randDate('2026-01-05', addDays(end, -10));
-      enrol(newMember(joined), c, joined, 'neu');
+      enrol(newMember(joined, { birthDate: randDate(...BIRTH[i]) }), c, joined, 'neu');
     }
   });
   // Zusatzkurse
@@ -840,9 +905,9 @@ document.addEventListener('click', async e => {
       else say('Teilen wird hier nicht unterstützt. Bitte „Sicherung herunterladen“ verwenden.');
       break;
     }
-    case 'csvTemplate': download('kursliste-vorlage.csv', toCsv([['Nachname', 'Vorname', 'Kurs', 'Eintritt', 'Telefon', 'E-Mail'], ['Muster', 'Anna', 'Yoga Montag', '01.03.2024', '0171 1234567', 'anna@example.org']]), 'text/csv'); break;
-    case 'exportMembers': download(`mitglieder_${today()}.csv`, toCsv([['Nachname', 'Vorname', 'Kurse', 'Eintritt', 'Kündigung eingegangen', 'Austritt', 'Grund', 'Telefon', 'E-Mail', 'Notiz'],
-      ...[...db.members].sort(byName).map(m => [m.lastName, m.firstName, currentEnrollments(m).map(x => courseLabel(course(x.courseId))).join(', '), fmt(m.joined), fmt(m.cancelledOn), fmt(m.left), m.cancelReason || '', m.phone, m.email, m.note])]), 'text/csv'); break;
+    case 'csvTemplate': download('kursliste-vorlage.csv', toCsv([['Kinderturnen ab 2j Mittwoch'], ['Vorname', 'Name', 'E-Mail', 'Telefon', 'Geb. Datum', 'Notizen'], ['Anna', 'Muster', 'eltern@example.org', '0171 1234567', '01.03.2023', '']]), 'text/csv'); break;
+    case 'exportMembers': download(`mitglieder_${today()}.csv`, toCsv([['Nachname', 'Vorname', 'Geburtsdatum', 'Alter', 'Kurse', 'Eintritt', 'Kündigung eingegangen', 'Austritt', 'Grund', 'Telefon', 'E-Mail', 'Notiz'],
+      ...[...db.members].sort(byName).map(m => [m.lastName, m.firstName, fmt(m.birthDate), age(m.birthDate) ?? '', currentEnrollments(m).map(x => courseLabel(course(x.courseId))).join(', '), fmt(m.joined), fmt(m.cancelledOn), fmt(m.left), m.cancelReason || '', m.phone, m.email, m.note])]), 'text/csv'); break;
     case 'startReal': if (await ask('Alle Beispieldaten löschen und mit einer leeren Liste beginnen?', { ok: 'Beispieldaten löschen', danger: true })) { db = empty(); save(); ui.tab = 'dat'; render(); toast('Leer – jetzt Kurse anlegen oder Excel-Liste importieren'); } break;
     case 'wipe': if (sync.on) {
         if (await ask('Dieses Gerät vom Rechner trennen und alle Daten auf diesem Gerät löschen?\n\nAuf dem Rechner bleibt alles erhalten.', { ok: 'Trennen und löschen', danger: true })) { sync = syncEmpty(); saveSync(); db = empty(); shadow = buildShadow(); save({ noStamp: true, noSync: true }); render(); syncStatus(); toast('Gerät zurückgesetzt'); }
@@ -876,7 +941,7 @@ document.addEventListener('change', e => {
   if (t.id === 'memCourse') { ui.memCourse = t.value; render(); }
   if (t.id === 'repFrom' || t.id === 'repTo') { if (t.value) { ui[t.id] = t.value; ui.repPreset = ''; render(); } }
   if (t.id === 'repCourse') { ui.repCourse = t.value; render(); }
-  if (t.id === 'csvFile' && t.files[0]) { t.files[0].text().then(importMembers); t.value = ''; }
+  if (t.id === 'csvFile' && t.files.length) { importFiles([...t.files]); t.value = ''; }
   if (t.id === 'restoreFile' && t.files[0]) {
     t.files[0].text().then(async txt => {
       let d; try { d = JSON.parse(txt); } catch (err) { say('Keine gültige Sicherungsdatei.'); return; }
