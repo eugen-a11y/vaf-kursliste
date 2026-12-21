@@ -669,35 +669,98 @@ const H = {
   birth: ['geburtsdatum', 'gebdatum', 'geboren', 'geburtstag', 'gebdat'], note: ['notiz', 'notizen', 'bemerkung', 'bemerkungen', 'hinweis']
 };
 // Liest eine Excel-CSV: Kopfzeile darf weiter unten stehen, darüber ggf. der Kursname.
-function readSheet(text, fileName) {
-  const rows = parseCsv(text);
+function sheetFromRows(rows, label, fallbackTitle) {
   const hi = rows.slice(0, 15).findIndex(r => r.some(c => H.last.includes(normHead(c))));
-  if (hi < 0) return { error: `In „${fileName}“ wurde keine Spalte „Nachname“ oder „Name“ gefunden.` };
+  if (hi < 0) return { label, error: 'keine Spalte „Name“ oder „Nachname“ gefunden', people: [] };
   const head = rows[hi].map(normHead);
   const ci = {}; for (const [k, names] of Object.entries(H)) ci[k] = head.findIndex(h => names.includes(h));
-  const title = rows.slice(0, hi).map(r => r.find(c => c.trim())).filter(Boolean).join(' ').trim() || fileName.replace(/\.[^.]+$/, '');
+  const title = rows.slice(0, hi).map(r => r.find(c => c.trim())).filter(Boolean).join(' ').trim() || fallbackTitle;
   const get = (r, i) => i >= 0 ? (r[i] || '').trim() : '';
-  const loose = head.map((h, i) => h ? -1 : i).filter(i => i >= 0); // Spalten ohne Überschrift, z. B. Randnotizen
+  const width = Math.max(head.length, ...rows.slice(hi + 1).map(r => r.length));
+  const loose = Array.from({ length: width }, (_, i) => i).filter(i => !head[i]); // Spalten ohne Überschrift, z. B. Randnotizen
   const people = [], skipped = [];
   for (const r of rows.slice(hi + 1)) {
     let first = get(r, ci.first), last = get(r, ci.last);
     if (ci.first < 0 && last.includes(',')) [last, first] = last.split(',').map(x => x.trim());
     if (!last) { if (r.some(c => c.trim())) skipped.push(r.filter(c => c.trim()).join(' ')); continue; }
+    let phone = get(r, ci.phone);
+    if (/^[1-9]\d{8,12}$/.test(phone)) phone = '0' + phone; // Excel hat die führende 0 als Zahl verschluckt
     people.push({ first, last, course: get(r, ci.course), joined: parseDate(get(r, ci.joined)), left: parseDate(get(r, ci.left)),
-      phone: get(r, ci.phone), email: get(r, ci.email), birthDate: parseDate(get(r, ci.birth)), note: [get(r, ci.note), ...loose.map(i => get(r, i))].filter(Boolean).join(' · ') });
+      phone, email: get(r, ci.email), birthDate: parseDate(get(r, ci.birth)), note: [get(r, ci.note), ...loose.map(i => get(r, i))].filter(Boolean).join(' · ') });
   }
-  return { title, people, skipped, hasCourse: ci.course >= 0 };
+  return { label, title, people, skipped, hasCourse: ci.course >= 0 };
 }
-function askCourse(file, title, n) {
+// ---------- Excel (.xlsx) direkt lesen, ohne Bibliothek ----------
+// Eine .xlsx-Datei ist ein ZIP-Archiv mit XML-Dateien; entpackt wird mit der eingebauten DecompressionStream.
+async function openZip(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf), td = new TextDecoder();
+  let e = buf.byteLength - 22;
+  while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('keine gültige .xlsx-Datei');
+  const files = {};
+  for (let i = 0, p = dv.getUint32(e + 16, true), n = dv.getUint16(e + 10, true); i < n; i++) {
+    const nl = dv.getUint16(p + 28, true);
+    files[td.decode(u8.subarray(p + 46, p + 46 + nl))] = { method: dv.getUint16(p + 10, true), size: dv.getUint32(p + 20, true), off: dv.getUint32(p + 42, true) };
+    p += 46 + nl + dv.getUint16(p + 30, true) + dv.getUint16(p + 32, true);
+  }
+  return async name => {
+    const f = files[name.replace(/^\//, '')]; if (!f) return null;
+    const start = f.off + 30 + dv.getUint16(f.off + 26, true) + dv.getUint16(f.off + 28, true);
+    const data = u8.subarray(start, start + f.size);
+    if (f.method === 0) return td.decode(data);
+    return new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+  };
+}
+async function readXlsx(file) {
+  const get = await openZip(await file.arrayBuffer());
+  const xml = async n => { const t = await get(n); return t ? new DOMParser().parseFromString(t, 'application/xml') : null; };
+  const tags = (node, name) => [...node.getElementsByTagName(name)];
+  const wb = await xml('xl/workbook.xml');
+  if (!wb) throw new Error('keine gültige .xlsx-Datei');
+  const rels = {}; tags(await xml('xl/_rels/workbook.xml.rels'), 'Relationship').forEach(r => { rels[r.getAttribute('Id')] = r.getAttribute('Target'); });
+  const sst = await xml('xl/sharedStrings.xml');
+  const strings = sst ? tags(sst, 'si').map(si => tags(si, 't').filter(t => t.parentNode.nodeName !== 'rPh').map(t => t.textContent).join('')) : [];
+  const colIdx = ref => { let n = 0; for (const ch of ref.replace(/\d+$/, '')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+  const out = [];
+  for (const sh of tags(wb, 'sheet')) {
+    if (sh.getAttribute('state') === 'hidden' || sh.getAttribute('state') === 'veryHidden') continue;
+    const target = rels[sh.getAttribute('r:id')] || '';
+    const doc = await xml(target.startsWith('/') ? target : 'xl/' + target);
+    if (!doc) continue;
+    const rows = [];
+    for (const row of tags(doc, 'row')) {
+      const r = [];
+      for (const c of tags(row, 'c')) {
+        const t = c.getAttribute('t'), v = c.getElementsByTagName('v')[0];
+        const val = t === 's' ? strings[+(v && v.textContent)] : t === 'inlineStr' ? tags(c, 't').map(x => x.textContent).join('') : v ? v.textContent : '';
+        r[colIdx(c.getAttribute('r'))] = val ?? '';
+      }
+      rows[+row.getAttribute('r') - 1] = Array.from(r, x => x ?? '');
+    }
+    out.push({ name: sh.getAttribute('name'), rows: Array.from(rows, x => x || []) });
+  }
+  return out;
+}
+// Ein Dialog für alle gefundenen Kurse: Haken setzen, Kursnamen prüfen.
+function askSheets(list) {
   return new Promise(res => {
     const d = $('#ask');
-    d.innerHTML = `<form method="dialog"><p style="margin:0"><b>${esc(file)}</b>: ${n} Personen, keine Spalte „Kurs“. In welchen Kurs sollen sie?</p>
-      <label class="f">Kursname<input id="askCourse" list="askCourses" value="${esc(title)}"></label>
+    d.style.width = 'min(760px,94vw)';
+    d.innerHTML = `<form method="dialog"><h2>${list.length} Tabellenblätter gefunden</h2>
+      <p class="muted" style="margin:0">Haken = übernehmen. Den Kursnamen kannst du hier anpassen; gleicher Name = gleicher Kurs.</p>
+      <div style="display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow:auto">
+      ${list.map((x, i) => `<div class="card" style="margin:0;padding:10px 12px;display:grid;grid-template-columns:auto 1fr;gap:6px 10px;align-items:center">
+        <input type="checkbox" id="use${i}" ${x.error || !x.people.length ? 'disabled' : 'checked'} style="min-height:auto;width:22px;height:22px">
+        <span><b>${esc(x.label)}</b> · ${x.error ? `<span style="color:var(--bad)">${esc(x.error)}</span>` : `${x.people.length} Personen`}</span>
+        ${x.error || !x.people.length || x.hasCourse ? (x.hasCourse ? '<span></span><span class="muted">Kurs aus der Spalte „Kurs“</span>' : '') : `<span></span><input id="name${i}" list="askCourses" value="${esc(x.title)}" aria-label="Kursname">`}
+      </div>`).join('')}</div>
       <datalist id="askCourses">${db.courses.map(c => `<option value="${esc(c.name)}">`).join('')}</datalist>
-      <div class="acts"><button class="btn pri" value="yes" style="order:2">Übernehmen</button><button class="btn" value="no">Datei überspringen</button></div></form>`;
-    d.onclose = () => res(d.returnValue === 'yes' ? $('#askCourse').value.trim() : null);
+      <div class="acts"><button class="btn pri" value="yes" style="order:2">Importieren</button><button class="btn" value="no">Abbrechen</button></div></form>`;
+    d.onclose = () => {
+      const r = d.returnValue === 'yes' ? list.map((x, i) => ({ ...x, use: $('#use' + i).checked, course: $('#name' + i) ? $('#name' + i).value.trim() : null })) : null;
+      d.style.width = ''; res(r);
+    };
     d.returnValue = ''; d.showModal();
-    setTimeout(() => $('#askCourse').select(), 50);
   });
 }
 // Wochentag, Uhrzeit und Mindestalter aus einem Kurstitel wie „Mini KiSS 1 ab 2j Mittwoch 16:00“
@@ -710,16 +773,25 @@ function courseFromTitle(name) {
     ageMin: range ? +range[1] : ab ? +ab[1] : '', ageMax: range ? +range[2] : '', archived: false };
 }
 async function importFiles(files) {
+  const sheets = [];
+  for (const f of files) {
+    try {
+      if (/\.xlsx$/i.test(f.name)) for (const sh of await readXlsx(f)) sheets.push(sheetFromRows(sh.rows, sh.name, sh.name));
+      else if (/\.xls$/i.test(f.name)) sheets.push({ label: f.name, error: 'altes Excel-Format: in Excel als .xlsx speichern', people: [] });
+      else sheets.push(sheetFromRows(parseCsv(await f.text()), f.name, f.name.replace(/\.[^.]+$/, '')));
+    } catch (e) { sheets.push({ label: f.name, error: 'konnte nicht gelesen werden (' + e.message + ')', people: [] }); }
+  }
+  const pick = await askSheets(sheets.filter(x => x.error || x.people.length || x.title));
+  if (!pick) return;
+  const chosen = pick.filter(x => x.use && !x.error && x.people.length);
+  if (!chosen.length) return;
+  if (chosen.some(x => !x.hasCourse && !x.course)) { say('Bitte für jeden ausgewählten Kurs einen Namen angeben.'); return; }
   if (db.sample) {
     if (!(await ask('Gerade sind Beispieldaten geladen. Diese werden vor dem Import entfernt.', { ok: 'Entfernen und importieren' }))) return;
     db = empty();
   }
   const lines = []; let nNew = 0, nEnr = 0, nCrs = 0;
-  for (const f of files) {
-    const sh = readSheet(await f.text(), f.name);
-    if (sh.error) { lines.push('✗ ' + sh.error); continue; }
-    let fixed = null;
-    if (!sh.hasCourse) { fixed = await askCourse(f.name, sh.title, sh.people.length); if (!fixed) { lines.push(`– ${f.name}: übersprungen`); continue; } }
+  for (const sh of chosen) {
     let a = 0, e = 0;
     for (const p of sh.people) {
       let m = db.members.find(x => x.lastName.toLowerCase() === p.last.toLowerCase() && (x.firstName || '').toLowerCase() === p.first.toLowerCase());
@@ -729,7 +801,7 @@ async function importFiles(files) {
       } else {
         for (const [k, v] of [['phone', p.phone], ['email', p.email], ['birthDate', p.birthDate], ['note', p.note]]) if (v && !m[k]) m[k] = v;
       }
-      for (const cname of (fixed ? [fixed] : p.course.split(/[,/+]/)).map(x => x.trim()).filter(Boolean)) {
+      for (const cname of (sh.hasCourse ? p.course.split(/[,/+]/) : [sh.course]).map(x => x.trim()).filter(Boolean)) {
         let c = db.courses.find(x => x.name.toLowerCase() === cname.toLowerCase());
         if (!c) { c = courseFromTitle(cname); db.courses.push(c); nCrs++; }
         if (!db.enrollments.some(x => x.memberId === m.id && x.courseId === c.id && !x.to)) {
@@ -737,10 +809,10 @@ async function importFiles(files) {
         }
       }
     }
-    lines.push(`✓ ${fixed || f.name}: ${sh.people.length} Personen (${a} neu, ${e} Kurszuordnungen)${sh.skipped.length ? `, ${sh.skipped.length} Zeile${sh.skipped.length > 1 ? 'n' : ''} ohne Namen ignoriert` : ''}`);
+    lines.push(`✓ ${sh.course || sh.label}: ${sh.people.length} Personen (${a} neu)`);
   }
   save(); render();
-  say(`Import fertig\n\n${lines.join('\n')}\n\nGesamt: ${nNew} neue Personen, ${nEnr} Kurszuordnungen, ${nCrs} neue Kurse.${nCrs ? '\n\nBitte unter „Kurse“ Wochentag, Uhrzeit und Altersgrenzen prüfen.' : ''}`);
+  say(`Import fertig\n\n${lines.join('\n')}\n\nGesamt: ${nNew} neue Personen, ${nEnr} Kurszuordnungen, ${nCrs} neue Kurse.${nCrs ? '\n\nBitte unter „Kurse“ Uhrzeit und „Alter bis“ ergänzen.' : ''}`);
 }
 
 // ---------- Daten ----------
@@ -765,9 +837,9 @@ function viewDat() {
     ${navigator.canShare ? '<button class="btn" data-act="share">Sicherung teilen (Drive, Mail…)</button>' : ''}
     <label class="btn">Sicherung wiederherstellen<input type="file" accept=".json,application/json" id="restoreFile" hidden></label></div></div>
   <div class="card"><h3 style="margin-top:0">Aus Excel übernehmen</h3>
-    <p>In Excel jedes Tabellenblatt (= ein Kurs) einzeln speichern: <i>Datei → Speichern unter → CSV UTF-8 (durch Trennzeichen getrennt)</i>. Danach alle CSV-Dateien auf einmal auswählen.</p>
+    <p>Einfach die <b>Excel-Datei (.xlsx)</b> auswählen. Jedes Tabellenblatt wird als ein Kurs erkannt. CSV-Dateien gehen auch.</p>
     <p class="muted">Erkannt werden <b>Name/Nachname</b> (Pflicht), Vorname, E-Mail, Telefon, Geburtsdatum, Eintritt, Austritt, Notizen und optional Kurs. Die Kopfzeile darf weiter unten stehen; der Text darüber (z. B. „Mini KiSS 1 ab 2j Mittwoch“) wird als Kursname vorgeschlagen, Wochentag und Mindestalter werden daraus übernommen. Spalten wie Alter oder Datumsspalten werden ignoriert. Vorhandene Namen werden nicht doppelt angelegt.</p>
-    <div class="bar"><label class="btn pri">CSV-Dateien wählen<input type="file" accept=".csv,text/csv,text/plain" id="csvFile" multiple hidden></label>
+    <div class="bar"><label class="btn pri">Excel-Datei wählen<input type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" id="csvFile" multiple hidden></label>
     <button class="btn" data-act="csvTemplate">Vorlage herunterladen</button></div></div>
   <div class="card"><h3 style="margin-top:0">Export</h3>
     <div class="bar"><button class="btn" data-act="exportMembers">Mitgliederliste als CSV</button></div></div>

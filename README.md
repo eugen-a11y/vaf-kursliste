@@ -41,7 +41,7 @@ Das Fenster muss offen bleiben, solange abgeglichen werden soll.
 - **Ohne Server** funktioniert die App weiter wie bisher, nur auf dem einen Gerät. Sicherung dann über **Daten → Sicherung herunterladen**.
 
 ## Excel-Import
-Jedes Tabellenblatt (ein Kurs) in Excel einzeln speichern: **Datei → Speichern unter → CSV UTF-8 (durch Trennzeichen getrennt)**. Dann in der App unter **Daten → CSV-Dateien wählen** alle Dateien auf einmal auswählen.
+In der App unter **Daten → Excel-Datei wählen** einfach die **.xlsx-Datei** auswählen. Jedes Tabellenblatt wird als ein Kurs erkannt. Ein Dialog zeigt alle Blätter, dort Haken setzen und Kursnamen prüfen. Ausgeblendete Blätter werden übersprungen. Alte `.xls`-Dateien vorher in Excel als `.xlsx` speichern. CSV-Dateien gehen weiterhin.
 
 - Erkannt werden **Name/Nachname** (Pflicht), Vorname, E-Mail, Telefon, Geburtsdatum (z. B. „Geb. Datum“), Eintritt, Austritt, Notizen und optional eine Spalte Kurs.
 - Die Kopfzeile darf weiter unten stehen. Der Text darüber, z. B. „Mini KiSS 1 ab 2j Mittwoch“, wird als Kursname vorgeschlagen. Wochentag, Uhrzeit und Mindestalter werden daraus übernommen.
