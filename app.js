@@ -43,10 +43,176 @@ function load() {
   return empty();
 }
 let db = load();
-function save() {
+function save(opt = {}) {
+  if (!opt.noStamp) stamp();
   try { localStorage.setItem(KEY, JSON.stringify(db)); }
   catch (e) { say('Speichern fehlgeschlagen: ' + e.message + '\nBitte sofort unter "Daten" eine Sicherung herunterladen.'); }
+  if (!opt.noSync) scheduleSync();
 }
+
+// ---------- Synchronisation mit dem Rechner ----------
+// Jede Änderung bekommt einen Zeitstempel (_u) und landet in einer Warteschlange.
+// Ist der Rechner erreichbar, wird abgeglichen; ohne Verbindung bleibt alles lokal gespeichert.
+const COLS = ['courses', 'members', 'enrollments', 'sessions'];
+const SKEY = KEY + '.sync';
+const syncEmpty = () => ({ on: false, url: '', token: '', seq: 0, dirty: {}, del: {}, last: 0, err: '' });
+let sync = (() => { try { return Object.assign(syncEmpty(), JSON.parse(localStorage.getItem(SKEY)) || {}); } catch (e) { return syncEmpty(); } })();
+let syncing = false, syncTimer = null, serverHere = false;
+function saveSync() { try { localStorage.setItem(SKEY, JSON.stringify(sync)); } catch (e) { /* ignorieren */ } }
+const SIGSKIP = new Set(['_u', '_seq', 'att', 'attU']);
+const sig = r => JSON.stringify(r, (k, v) => SIGSKIP.has(k) ? undefined : v);
+function buildShadow() {
+  const sh = {};
+  for (const c of COLS) sh[c] = new Map(db[c].map(r => [r.id, { sig: sig(r), att: c === 'sessions' ? { ...r.att } : null }]));
+  return sh;
+}
+let shadow = buildShadow();
+function pending() { let n = 0; for (const c of COLS) n += Object.keys(sync.dirty[c] || {}).length + Object.keys(sync.del[c] || {}).length; return n; }
+function stamp() {
+  const now = Date.now();
+  for (const c of COLS) {
+    const old = shadow[c], seen = new Set();
+    for (const r of db[c]) {
+      seen.add(r.id);
+      const o = old.get(r.id);
+      let ch = !o || o.sig !== sig(r);
+      if (c === 'sessions') {
+        r.attU = r.attU || {};
+        const oa = o ? o.att : {};
+        for (const k of new Set([...Object.keys(oa), ...Object.keys(r.att)])) if (oa[k] !== r.att[k]) { r.attU[k] = now; ch = true; }
+      }
+      if (ch) { r._u = now; if (sync.on) (sync.dirty[c] = sync.dirty[c] || {})[r.id] = 1; }
+    }
+    if (sync.on) for (const id of old.keys()) if (!seen.has(id)) { (sync.del[c] = sync.del[c] || {})[id] = now; if (sync.dirty[c]) delete sync.dirty[c][id]; }
+  }
+  shadow = buildShadow();
+  saveSync();
+}
+function mergeSession(a, b) {
+  if (a.deleted || b.deleted) return (b._u || 0) >= (a._u || 0) ? b : a;
+  const base = (b._u || 0) >= (a._u || 0) ? b : a;
+  const au = a.attU || {}, bu = b.attU || {}, aa = a.att || {}, ba = b.att || {};
+  const att = {}, attU = {};
+  for (const k of new Set([...Object.keys(aa), ...Object.keys(ba), ...Object.keys(au), ...Object.keys(bu)])) {
+    const ta = au[k] || 0, tb = bu[k] || 0;
+    const src = tb > ta ? ba : ta > tb ? aa : (k in ba ? ba : aa);
+    if (Math.max(ta, tb)) attU[k] = Math.max(ta, tb);
+    if (k in src) att[k] = src[k];
+  }
+  return { ...base, att, attU, _u: Math.max(a._u || 0, b._u || 0) };
+}
+function applyIncoming(ch) {
+  let any = false;
+  for (const c of COLS) for (const r0 of ch[c] || []) {
+    const r = { ...r0 }; delete r._seq;
+    const i = db[c].findIndex(x => x.id === r.id), loc = i >= 0 ? db[c][i] : null;
+    const dirty = sync.dirty[c] && sync.dirty[c][r.id], gone = sync.del[c] && sync.del[c][r.id];
+    if (r.deleted) {
+      if (loc && !(dirty && (loc._u || 0) > (r._u || 0))) { db[c].splice(i, 1); any = true; if (sync.dirty[c]) delete sync.dirty[c][r.id]; }
+      continue;
+    }
+    if (gone && gone > (r._u || 0)) continue;
+    if (gone) delete sync.del[c][r.id];
+    let nr = r;
+    if (c === 'sessions' && loc) nr = mergeSession(loc, r);
+    else if (loc && dirty && (loc._u || 0) > (r._u || 0)) continue;
+    if (loc && JSON.stringify(loc) === JSON.stringify(nr)) continue;
+    if (i >= 0) db[c][i] = nr; else db[c].push(nr);
+    any = true;
+  }
+  if (any) { shadow = buildShadow(); save({ noStamp: true, noSync: true }); }
+  return any;
+}
+function api(path, body, cfg = sync) {
+  const url = cfg.url.replace(/\/+$/, '') + path;
+  const opt = { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.token }, body: JSON.stringify(body) };
+  if (location.protocol === 'https:' && url.startsWith('http:')) opt.targetAddressSpace = 'local'; // Chrome: Zugriff aufs lokale Netz
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 20000); opt.signal = ctl.signal;
+  return fetch(url, opt).finally(() => clearTimeout(t)).then(async res => {
+    if (res.status === 401) throw new Error('Zugangscode falsch');
+    if (!res.ok) throw new Error('Server-Fehler ' + res.status);
+    return res.json();
+  });
+}
+const netErr = e => e.name === 'AbortError' || e instanceof TypeError;
+function scheduleSync(delay = 2000) { if (!sync.on) return; clearTimeout(syncTimer); syncTimer = setTimeout(doSync, delay); }
+async function doSync() {
+  if (!sync.on || syncing) return;
+  syncing = true; syncStatus();
+  const sent = {}, changes = {};
+  for (const c of COLS) {
+    changes[c] = [];
+    for (const id of Object.keys(sync.dirty[c] || {})) { const r = db[c].find(x => x.id === id); if (r) { changes[c].push(r); sent[c + id] = r._u; } }
+    for (const [id, u] of Object.entries(sync.del[c] || {})) { changes[c].push({ id, deleted: true, _u: u }); sent['-' + c + id] = u; }
+  }
+  try {
+    const out = await api('/api/sync', { since: sync.seq, changes });
+    for (const c of COLS) {
+      for (const id of Object.keys(sync.dirty[c] || {})) { const r = db[c].find(x => x.id === id); if (!r || sent[c + id] === r._u) delete sync.dirty[c][id]; }
+      for (const [id, u] of Object.entries(sync.del[c] || {})) if (sent['-' + c + id] === u) delete sync.del[c][id];
+    }
+    const changed = applyIncoming(out.changes);
+    sync.seq = out.seq; sync.last = Date.now(); sync.err = '';
+    if (changed && !document.querySelector('dialog[open]') && !(document.activeElement && document.activeElement.closest('#view') && document.activeElement.matches('input,select,textarea'))) render();
+  } catch (e) {
+    sync.err = netErr(e) ? 'Rechner nicht erreichbar' : e.message;
+  }
+  syncing = false; saveSync(); syncStatus();
+  if (!sync.err && pending()) scheduleSync(500);
+}
+function syncStatus() {
+  const el = $('#syncState'); if (!el) return;
+  if (!sync.on) { el.hidden = true; return; }
+  el.hidden = false;
+  const n = pending(), t = sync.last ? new Date(sync.last).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : '';
+  el.className = syncing ? 'busy' : sync.err ? 'off' : n ? 'busy' : 'ok';
+  el.textContent = syncing ? 'Gleiche ab…' : sync.err ? `${sync.err}${n ? ` · ${n} Änderung${n > 1 ? 'en' : ''} warten` : ''}` : n ? `${n} Änderung${n > 1 ? 'en' : ''} warten` : `Abgeglichen ${t}`;
+  el.title = 'Tippen zum Abgleichen';
+}
+const normToken = t => String(t || '').toUpperCase().replace(/[^A-HJ-NP-Z2-9]/g, '');
+function choose(msg, options) {
+  return new Promise(res => {
+    const d = $('#ask');
+    d.innerHTML = `<form method="dialog"><p style="margin:0;white-space:pre-line">${esc(msg)}</p><div class="acts" style="flex-direction:column;align-items:stretch">${options.map(([v, l], i) => `<button class="btn ${i === 0 ? 'pri' : ''}" value="${v}">${esc(l)}</button>`).join('')}<button class="btn" value="">Abbrechen</button></div></form>`;
+    d.onclose = () => res(d.returnValue);
+    d.returnValue = ''; d.showModal();
+  });
+}
+async function connect(url, token) {
+  url = url.trim().replace(/\/+$/, '');
+  if (url && !/^https?:\/\//.test(url)) url = 'http://' + url;
+  if (!/:\d+$/.test(url) && url.startsWith('http://') && !url.includes('.ts.net')) url += ':8765';
+  const cfg = { url, token: normToken(token) };
+  if (!url || cfg.token.length < 12) { say('Bitte Adresse des Rechners und den 12-stelligen Zugangscode eingeben.'); return; }
+  let out;
+  try { out = await api('/api/sync', { since: 0, changes: {} }, cfg); }
+  catch (e) {
+    say(netErr(e) ? `Der Rechner unter ${url} ist nicht erreichbar.\n\nPrüfen: Läuft der Server auf dem Rechner? Sind Tablet und Rechner im selben WLAN? Stimmt die Adresse? Hat die Windows-Firewall den Zugriff erlaubt?` : e.message);
+    return;
+  }
+  const n = COLS.reduce((t, c) => t + (out.changes[c] || []).filter(r => !r.deleted).length, 0);
+  const localReal = !db.sample && (db.members.length || db.courses.length);
+  let mode = !localReal ? 'pull' : !n ? 'push' : await choose(`Auf dem Rechner und auf diesem Gerät sind bereits Daten.`, [['pull', 'Daten vom Rechner übernehmen (dieses Gerät wird ersetzt)'], ['merge', 'Beides zusammenführen (kann Doppelte erzeugen)']]);
+  if (!mode) return;
+  Object.assign(sync, syncEmpty(), { on: true, url, token: cfg.token });
+  if (mode === 'pull') {
+    const keep = db.lastBackup;
+    db = empty(); db.lastBackup = keep;
+    shadow = buildShadow();
+    applyIncoming(out.changes);
+  } else {
+    const now = Date.now();
+    for (const c of COLS) for (const r of db[c]) { r._u = r._u || now; (sync.dirty[c] = sync.dirty[c] || {})[r.id] = 1; if (c === 'sessions') { r.attU = r.attU || {}; for (const k of Object.keys(r.att)) r.attU[k] = r.attU[k] || now; } }
+    if (mode === 'merge') applyIncoming(out.changes);
+  }
+  db.sample = false;
+  sync.seq = mode === 'push' ? 0 : out.seq;
+  shadow = buildShadow(); save({ noStamp: true, noSync: true }); saveSync();
+  await doSync();
+  ui.tab = 'att'; render(); syncStatus();
+  toast('Mit dem Rechner verbunden');
+}
+
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 
 // ---------- Abfragen ----------
@@ -98,7 +264,7 @@ function sampleHint() {
     <button class="btn sm pri" data-act="startReal">Mit eigenen Daten starten</button></div>`;
 }
 function backupHint() {
-  if (!db.members.length || db.sample || ui.tab === 'dat') return '';
+  if (!db.members.length || db.sample || sync.on || ui.tab === 'dat') return '';
   const last = db.lastBackup;
   const age = last ? Math.floor((Date.now() - new Date(last).getTime()) / 864e5) : null;
   if (age !== null && age < 14) return '';
@@ -152,7 +318,7 @@ function stepDate(n) {
 }
 function getSession(create) {
   let s = findSession(ui.attCourse, ui.attDate);
-  if (!s && create) { s = { id: uid(), courseId: ui.attCourse, date: ui.attDate, att: {} }; db.sessions.push(s); }
+  if (!s && create) { s = { id: ui.attCourse + '_' + ui.attDate, courseId: ui.attCourse, date: ui.attDate, att: {} }; db.sessions.push(s); }
   return s;
 }
 function tick(id) {
@@ -515,9 +681,20 @@ async function importMembers(text) {
 }
 
 // ---------- Daten ----------
+function syncCard() {
+  if (sync.on) return `<div class="card"><h3 style="margin-top:0">Abgleich mit dem Rechner</h3>
+    <p>Verbunden mit <b>${esc(sync.url)}</b>. Abgeglichen wird automatisch, sobald der Rechner erreichbar ist. Ohne Verbindung wird alles auf diesem Gerät zwischengespeichert.</p>
+    <p class="muted">Letzter Abgleich: <b>${sync.last ? new Date(sync.last).toLocaleString('de-DE') : 'noch nie'}</b> · Wartende Änderungen: <b>${pending()}</b>${sync.err ? ` · <span style="color:var(--bad)">${esc(sync.err)}</span>` : ''}</p>
+    <div class="bar"><button class="btn pri" data-act="syncNow">Jetzt abgleichen</button><button class="btn" data-act="syncOff">Verbindung trennen</button></div></div>`;
+  return `<div class="card"><h3 style="margin-top:0">Abgleich mit dem Rechner</h3>
+    <p>Läuft auf dem Rechner der Kursliste-Server, liegen die Daten dort und alle Geräte gleichen sich damit ab. Adresse und Zugangscode zeigt das Server-Fenster beim Start an.</p>
+    <div class="row"><label class="f">Adresse des Rechners<input id="syncUrl" placeholder="http://192.168.178.20:8765" value="${esc(serverHere ? location.origin : (sync.url || ''))}" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url"></label>
+    <label class="f">Zugangscode<input id="syncToken" placeholder="ABCD-EFGH-JKLM" autocapitalize="characters" autocorrect="off" spellcheck="false"></label></div>
+    <div class="bar" style="margin-top:10px"><button class="btn pri" data-act="syncConnect">Verbinden</button></div></div>`;
+}
 function viewDat() {
   const kb = Math.round(JSON.stringify(db).length / 1024);
-  return `<h2>Daten</h2>
+  return `<h2>Daten</h2>${syncCard()}
   <div class="card"><h3 style="margin-top:0">Sicherung</h3>
     <p>Alle Daten liegen ausschließlich auf diesem Gerät im Browser. Werden die Browserdaten gelöscht oder geht das Tablet verloren, sind sie weg – deshalb regelmäßig sichern (z. B. in Google Drive oder per Mail an dich).</p>
     <p class="muted">Letzte Sicherung: <b>${db.lastBackup ? new Date(db.lastBackup).toLocaleString('de-DE') : 'noch nie'}</b> · ${db.members.length} Mitglieder · ${db.courses.length} Kurse · ${db.sessions.length} Termine · ${kb} KB</p>
@@ -604,7 +781,7 @@ function sampleData() {
       if (off(d) || rnd() < .04) continue;
       const att = {};
       for (const m of roster(c.id, d)) { const r = rnd(); if (r < rel[m.id]) att[m.id] = 'a'; else if (r < rel[m.id] + .07) att[m.id] = 'e'; }
-      d0.sessions.push({ id: uid(), courseId: c.id, date: d, att });
+      d0.sessions.push({ id: c.id + '_' + d, courseId: c.id, date: d, att });
     }
   }
   // Probetrainings: einige melden sich danach an
@@ -621,6 +798,7 @@ function sampleData() {
   return d0;
 }
 async function loadSample() {
+  if (sync.on) { say('Beispieldaten gehen nur ohne Verbindung zum Rechner. Sonst würden sie auf den Rechner übertragen.'); return; }
   if (db.members.length && !(await ask('Beispieldaten laden? Die aktuellen Daten auf diesem Gerät werden ERSETZT.', { ok: 'Ersetzen', danger: true }))) return;
   const old = db;
   try { db = sampleData(); } catch (e) { db = old; say('Fehler beim Erzeugen: ' + e.message); return; }
@@ -635,6 +813,9 @@ document.addEventListener('click', async e => {
   const id = b.dataset.id;
   switch (b.dataset.act) {
     case 'go': ui.tab = b.dataset.tab; render(); break;
+    case 'syncNow': doSync(); break;
+    case 'syncConnect': connect($('#syncUrl').value, $('#syncToken').value); break;
+    case 'syncOff': if (await ask('Verbindung zum Rechner trennen? Die Daten bleiben auf diesem Gerät, werden aber nicht mehr abgeglichen.' + (pending() ? `\n\nAchtung: ${pending()} Änderungen wurden noch nicht übertragen.` : ''), { ok: 'Trennen', danger: true })) { sync = syncEmpty(); saveSync(); render(); syncStatus(); } break;
     case 'sample': loadSample(); break;
     case 'pickCourse': ui.attCourse = id; render(); break;
     case 'dateStep': stepDate(+b.dataset.n); render(); break;
@@ -663,7 +844,11 @@ document.addEventListener('click', async e => {
     case 'exportMembers': download(`mitglieder_${today()}.csv`, toCsv([['Nachname', 'Vorname', 'Kurse', 'Eintritt', 'Kündigung eingegangen', 'Austritt', 'Grund', 'Telefon', 'E-Mail', 'Notiz'],
       ...[...db.members].sort(byName).map(m => [m.lastName, m.firstName, currentEnrollments(m).map(x => courseLabel(course(x.courseId))).join(', '), fmt(m.joined), fmt(m.cancelledOn), fmt(m.left), m.cancelReason || '', m.phone, m.email, m.note])]), 'text/csv'); break;
     case 'startReal': if (await ask('Alle Beispieldaten löschen und mit einer leeren Liste beginnen?', { ok: 'Beispieldaten löschen', danger: true })) { db = empty(); save(); ui.tab = 'dat'; render(); toast('Leer – jetzt Kurse anlegen oder Excel-Liste importieren'); } break;
-    case 'wipe': if (await ask('Wirklich ALLE Daten auf diesem Gerät löschen?', { ok: 'Weiter', danger: true }) && await ask('Letzte Rückfrage: Alle Mitglieder, Kurse und Anwesenheiten werden gelöscht. Das kann nicht rückgängig gemacht werden.', { ok: 'Alles löschen', danger: true })) { db = empty(); save(); render(); toast('Alles gelöscht'); } break;
+    case 'wipe': if (sync.on) {
+        if (await ask('Dieses Gerät vom Rechner trennen und alle Daten auf diesem Gerät löschen?\n\nAuf dem Rechner bleibt alles erhalten.', { ok: 'Trennen und löschen', danger: true })) { sync = syncEmpty(); saveSync(); db = empty(); shadow = buildShadow(); save({ noStamp: true, noSync: true }); render(); syncStatus(); toast('Gerät zurückgesetzt'); }
+        break;
+      }
+      if (await ask('Wirklich ALLE Daten auf diesem Gerät löschen?', { ok: 'Weiter', danger: true }) && await ask('Letzte Rückfrage: Alle Mitglieder, Kurse und Anwesenheiten werden gelöscht. Das kann nicht rückgängig gemacht werden.', { ok: 'Alles löschen', danger: true })) { db = empty(); save(); render(); toast('Alles gelöscht'); } break;
   }
 });
 function guestDialog() {
@@ -696,8 +881,8 @@ document.addEventListener('change', e => {
     t.files[0].text().then(async txt => {
       let d; try { d = JSON.parse(txt); } catch (err) { say('Keine gültige Sicherungsdatei.'); return; }
       if (!d || !Array.isArray(d.members) || !Array.isArray(d.sessions)) { say('Keine gültige Sicherungsdatei.'); return; }
-      if (!(await ask(`Sicherung mit ${d.members.length} Mitgliedern und ${d.sessions.length} Terminen laden?\nDie aktuellen Daten auf diesem Gerät werden ERSETZT.`, { ok: 'Wiederherstellen', danger: true }))) return;
-      db = Object.assign(empty(), d); save(); render(); toast('Sicherung wiederhergestellt');
+      if (!(await ask(`Sicherung mit ${d.members.length} Mitgliedern und ${d.sessions.length} Terminen laden?\nDie aktuellen Daten auf diesem Gerät werden ERSETZT.${sync.on ? '\n\nAchtung: Das wird auch auf den Rechner und alle verbundenen Geräte übertragen.' : ''}`, { ok: 'Wiederherstellen', danger: true }))) return;
+      const keepSample = d.sample && !sync.on; db = Object.assign(empty(), d); db.sample = keepSample; save(); render(); toast('Sicherung wiederhergestellt');
     });
     t.value = '';
   }
@@ -718,4 +903,17 @@ try {
   localStorage.setItem(KEY + '.init', '1');
 } catch (e) { if (!db.members.length) { db = sampleData(); db.sample = true; } }
 ui.attDate = today(); ui.attCourse = null;
-render();
+render(); syncStatus();
+(async () => {
+  const m = location.hash.match(/^#sync=([A-Za-z0-9-]+)/);
+  if (m) history.replaceState(null, '', location.pathname);
+  if (location.protocol.startsWith('http')) {
+    try { const r = await fetch('api/ping', { cache: 'no-store' }); serverHere = r.ok && (await r.json()).app === 'kursliste'; } catch (e) { serverHere = false; }
+  }
+  if (m && serverHere && !sync.on) await connect(location.origin, m[1]);
+  else if (ui.tab === 'dat') render();
+  doSync();
+})();
+setInterval(doSync, 60000);
+addEventListener('online', () => doSync());
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') doSync(); });

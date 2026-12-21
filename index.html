@@ -83,6 +83,12 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mu
 label.f input,label.f select,label.f textarea{color:var(--ink);font-size:16px}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px}
+#syncState{margin-left:auto;border:0;border-radius:999px;padding:8px 14px;font-size:14px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:8px;background:var(--soft);color:#555}
+#syncState::before{content:"";width:10px;height:10px;border-radius:50%;background:#999}
+#syncState.ok{background:var(--ok2);color:var(--ok)}#syncState.ok::before{background:var(--ok)}
+#syncState.busy{background:var(--pri2);color:var(--pri)}#syncState.busy::before{background:var(--pri)}
+#syncState.off{background:var(--warn2);color:var(--warn)}#syncState.off::before{background:var(--warn)}
+#syncState[hidden]{display:none}
 #toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1a1a2e;color:#fff;padding:12px 18px;border-radius:12px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:20;max-width:90vw}
 #toast.show{opacity:1}
 .low td{background:#fff8f7}
@@ -99,6 +105,7 @@ label.f input,label.f select,label.f textarea{color:var(--ink);font-size:16px}
     <button data-tab="rep">Auswertung</button>
     <button data-tab="dat">Daten</button>
   </nav>
+  <button id="syncState" data-act="syncNow" hidden></button>
 </header>
 <main id="view"></main>
 <dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>

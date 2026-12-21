@@ -1,34 +1,47 @@
-# VAF Kursliste – Anwesenheit & Auswertung (Tablet-App)
+# VAF Kursliste – Anwesenheit & Auswertung
 
-Web-App (PWA) für Teilnehmerlisten im Verein. Läuft im Browser auf dem Samsung-Tablet, lässt sich wie eine App auf den Startbildschirm legen und funktioniert danach auch ohne Internet.
+Web-App für Teilnehmerlisten im Verein: Anwesenheit am Tablet abhaken, Mitglieder, Kurswechsel und Kündigungen verwalten, Monats- und Jahresauswertung. Die Daten liegen auf dem **Rechner**, das **Tablet** gleicht sich im WLAN automatisch damit ab und funktioniert auch ohne Verbindung weiter.
 
-## Funktionen
-- **Anwesenheit:** Kurs und Datum wählen, Namen antippen: ✓ anwesend, E entschuldigt, leer = gefehlt. Wird sofort gespeichert. Außerdem „Alle anwesend“ und Gäste/Probetraining.
-- **Mitglieder:** anlegen, Kurswechsel mit Stichtag, Zusatzkurs, aus einem Kurs austragen, Kündigung (Eingang, Austritt zum, Grund). Gekündigte bleiben bis zum Austrittsdatum auf der Liste.
-- **Kurse:** Name, Wochentag, Uhrzeit, Trainer/in. Nicht mehr laufende Kurse werden archiviert, damit die Historie erhalten bleibt.
-- **Auswertung** für Monat, Jahr oder einen frei gewählten Zeitraum, für alle oder einen Kurs: Teilnehmerzahl zu Beginn und Ende, Neuzugänge, Kündigungen, Austritte, Kurswechsel, Probetrainings und wie viele sich danach angemeldet haben, Ø Anwesende und Quote je Kurs, Monatsverlauf, Teilnahme je Person. Export als CSV (öffnet direkt in Excel) oder Drucken/PDF.
-- **Daten:** Import aus Excel (als CSV speichern), Sicherung als Datei herunterladen, über Drive/Mail teilen oder wiederherstellen.
+- **App:** https://eugen-a11y.github.io/vaf-kursliste/ (sobald GitHub Pages eingeschaltet ist)
+- **Server für den Rechner:** Ordner `server/`
 
-## Wichtig: Wo liegen die Daten?
-Die Daten liegen **nur auf dem Tablet** (im Browser-Speicher). Es gibt keinen Server und keinen Abgleich zwischen Geräten. Das ist für den Datenschutz gut. Es heißt aber auch:
-- Browserdaten löschen, App deinstallieren oder Tablet verlieren = Daten weg, wenn es keine Sicherung gibt. Die App erinnert nach 14 Tagen ohne Sicherung.
-- Mehrere Trainer/innen auf mehreren Geräten sehen **nicht** dieselben Daten.
+## So funktioniert der Abgleich
+- Jede Änderung wird sofort auf dem Gerät gespeichert und in eine Warteschlange gelegt.
+- Ist der Rechner erreichbar, wird abgeglichen: nach jeder Änderung, alle 60 Sekunden und sobald das WLAN zurück ist. Oben rechts steht der Stand („Abgeglichen 14:32“ oder „Rechner nicht erreichbar · 3 Änderungen warten“). Antippen gleicht sofort ab.
+- Haken zwei Geräte im selben Termin verschiedene Personen ab, bleiben beide erhalten. Ändern zwei Geräte dieselbe Person, gilt die zuletzt gemachte Änderung.
+- Der Rechner legt jeden Tag eine Sicherung an (die letzten 60 Tage).
 
-## Auf das Tablet bringen
-Die App muss unter einer HTTPS-Adresse liegen. Nur dann kann Chrome sie installieren und offline nutzen. In den Dateien selbst stehen keine Mitgliederdaten, sie können also öffentlich gehostet werden. Möglichkeiten:
-1. **GitHub Pages** aus diesem Repository (Branch `main`, Hauptverzeichnis).
-2. **Netlify Drop** (app.netlify.com/drop): den Inhalt dieses Repositorys per Drag & Drop hochladen und fertig.
+## Einrichtung am Rechner (Windows, einmalig)
+1. **Python installieren:** https://www.python.org/downloads/. Im Installer unten **„Add python.exe to PATH“** anhaken.
+2. **Programm herunterladen:** Auf GitHub **Code → Download ZIP**, entpacken, z. B. nach `C:\Kursliste`.
+3. **`server\start.bat` doppelklicken.** Ein Fenster zeigt:
+   - die **Adresse fürs Tablet**, z. B. `http://192.168.178.20:8765`
+   - den **Zugangscode**, z. B. `K7M2-Q9XP-4HDT`
+   Der Browser öffnet die App am Rechner und verbindet sich automatisch.
+4. Fragt die **Windows-Firewall**, ob der Zugriff erlaubt werden soll: **Private Netzwerke** erlauben.
+5. **Feste Adresse:** Im Router (z. B. FritzBox: Heimnetz → Netzwerk → Gerät → „Immer die gleiche IPv4-Adresse zuweisen“) dem Rechner eine feste Adresse geben. Sonst ändert sie sich irgendwann, und das Tablet findet den Rechner nicht mehr.
+6. **Automatisch starten:** `Win + R` → `shell:startup` → dort eine Verknüpfung zu `start.bat` anlegen.
 
-Danach auf dem Tablet in **Chrome** die Adresse öffnen, dann **⋮ → Zum Startbildschirm hinzufügen / App installieren**.
+Das Fenster muss offen bleiben, solange abgeglichen werden soll.
 
-## Zum Ausprobieren
-Beim allerersten Öffnen startet die App mit erfundenen Beispieldaten (blauer Hinweis oben, Knopf „Mit eigenen Daten starten“ leert alles). Neu laden über **Daten → Beispieldaten laden**. Die Daten umfassen: 6 Kurse, rund 60 Personen, Anwesenheiten seit Januar 2026 (Ferien ausgenommen), Kündigungen, Kurswechsel und Probetrainings. Der heutige Tag bleibt leer zum Abhaken. „Alle Daten löschen“ setzt die App wieder auf leer.
+**Daten am Rechner:** `C:\Users\<Name>\Kursliste-Daten\` mit `kursliste.json` (aktueller Stand), `sicherungen\` (tägliche Kopien) und `zugang.json` (Zugangscode). Für ein Update einfach eine neue ZIP-Version herunterladen. Die Daten bleiben davon unberührt.
 
-## Erste Schritte
-1. In Excel die bisherige Liste mit den Spalten `Nachname; Vorname; Kurs; Eintritt` (optional `Telefon`, `E-Mail`, `Austritt`) speichern als **CSV UTF-8**.
-2. In der App unter **Daten → CSV-Datei wählen** importieren.
-3. Unter **Kurse** Wochentag und Uhrzeit ergänzen. Dann schlägt die Anwesenheitsseite automatisch die Kurse des Tages vor.
-4. Erste Sicherung herunterladen.
+## Einrichtung am Tablet (einmalig)
+1. In **Chrome** die App-Adresse öffnen und **⋮ → Zum Startbildschirm hinzufügen**.
+2. Beim ersten Start stehen erfundene Beispieldaten drin. Unter **Daten → Abgleich mit dem Rechner** Adresse und Zugangscode vom Rechner eingeben und **Verbinden** tippen. Die Beispieldaten werden dabei durch die Daten vom Rechner ersetzt.
+3. Fragt Chrome, ob die Seite auf **Geräte im lokalen Netzwerk** zugreifen darf: **Zulassen**.
+
+### Falls das Tablet den Rechner nicht erreicht
+- Läuft das Server-Fenster? Sind beide im selben WLAN? Stimmt die Adresse? Hat die Firewall den Zugriff erlaubt?
+- Test: Am Tablet in Chrome `http://<Adresse>:8765/api/ping` öffnen. Erscheint `{"app": "kursliste" …}`, ist der Rechner erreichbar.
+- Ist der Rechner erreichbar, aber die App gleicht trotzdem nicht ab, blockiert Chrome vermutlich den Zugriff von der HTTPS-Seite auf das lokale Netz. Ausweg: **Tailscale** (kostenlos) auf Rechner und Tablet installieren, am Rechner einmal `tailscale serve --bg 8765` ausführen und am Tablet die angezeigte `https://…ts.net`-Adresse öffnen. Diese Adresse dann statt GitHub Pages verwenden.
+
+## Hinweise
+- Im WLAN werden Daten und Zugangscode **unverschlüsselt** (http) übertragen. Im eigenen, per WPA2/WPA3 geschützten WLAN ist das vertretbar. In einem offenen Gäste-WLAN lieber Tailscale verwenden.
+- **Ohne Server** funktioniert die App weiter wie bisher, nur auf dem einen Gerät. Sicherung dann über **Daten → Sicherung herunterladen**.
+
+## Excel-Import
+In Excel **Datei → Speichern unter → CSV UTF-8**. Erkannte Spalten: **Nachname** (Pflicht), Vorname, Kurs (mehrere mit Komma), Eintritt, Austritt, Telefon, E-Mail. Danach in der App unter **Daten → CSV-Datei wählen** importieren.
 
 ## Für Änderungen am Code
-Reines HTML/JavaScript ohne Build-Schritt. Bei Änderungen in `sw.js` die Cache-Version (`kursliste-v2`) erhöhen, damit die Tablets das Update bekommen.
+Reines HTML/JavaScript ohne Build-Schritt; der Server nutzt nur die Python-Standardbibliothek. Bei Änderungen an den App-Dateien die Cache-Version in `sw.js` erhöhen.
