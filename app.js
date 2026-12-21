@@ -37,7 +37,7 @@ function ask(msg, { ok = 'OK', cancel = 'Abbrechen', danger = false } = {}) {
 const say = msg => ask(msg, { cancel: '' });
 
 // ---------- Datenhaltung ----------
-const empty = () => ({ version: 1, courses: [], members: [], enrollments: [], sessions: [], lastBackup: null });
+const empty = () => ({ version: 1, courses: [], members: [], enrollments: [], sessions: [], waitlist: [], lastBackup: null });
 function load() {
   try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.version) return Object.assign(empty(), d); } catch (e) { /* leer */ }
   return empty();
@@ -53,7 +53,7 @@ function save(opt = {}) {
 // ---------- Synchronisation mit dem Rechner ----------
 // Jede Änderung bekommt einen Zeitstempel (_u) und landet in einer Warteschlange.
 // Ist der Rechner erreichbar, wird abgeglichen; ohne Verbindung bleibt alles lokal gespeichert.
-const COLS = ['courses', 'members', 'enrollments', 'sessions'];
+const COLS = ['courses', 'members', 'enrollments', 'sessions', 'waitlist'];
 const SKEY = KEY + '.sync';
 const syncEmpty = () => ({ on: false, url: '', token: '', seq: 0, dirty: {}, del: {}, last: 0, err: '' });
 let sync = (() => { try { return Object.assign(syncEmpty(), JSON.parse(localStorage.getItem(SKEY)) || {}); } catch (e) { return syncEmpty(); } })();
@@ -147,18 +147,21 @@ async function doSync() {
   }
   try {
     const out = await api('/api/sync', { since: sync.seq, changes });
-    for (const c of COLS) {
+    const known = (out.version || 1) >= 2 ? COLS : COLS.filter(c => c !== 'waitlist'); // alter Server speichert keine Warteliste
+    for (const c of known) {
       for (const id of Object.keys(sync.dirty[c] || {})) { const r = db[c].find(x => x.id === id); if (!r || sent[c + id] === r._u) delete sync.dirty[c][id]; }
       for (const [id, u] of Object.entries(sync.del[c] || {})) if (sent['-' + c + id] === u) delete sync.del[c][id];
     }
     const changed = applyIncoming(out.changes);
-    sync.seq = out.seq; sync.last = Date.now(); sync.err = '';
+    sync.seq = out.seq; sync.last = Date.now();
+    sync.err = known.length < COLS.length && pending() ? 'Server auf dem Rechner aktualisieren (Warteliste)' : '';
     if (changed && !document.querySelector('dialog[open]') && !(document.activeElement && document.activeElement.closest('#view') && document.activeElement.matches('input,select,textarea'))) render();
   } catch (e) {
     sync.err = netErr(e) ? 'Rechner nicht erreichbar' : e.message;
   }
   syncing = false; saveSync(); syncStatus();
   if (!sync.err && pending()) scheduleSync(500);
+  if (!syncing && !document.querySelector('dialog[open]')) remindIfDue();
 }
 function syncStatus() {
   const el = $('#syncState'); if (!el) return;
@@ -237,6 +240,80 @@ function ageRange(c) {
 }
 // Zu alt für den Kurs? (Geburtsdatum bekannt und über der Altersgrenze)
 const tooOld = (m, c, at = today()) => { const a = age(m.birthDate, at); return a != null && c && c.ageMax !== '' && c.ageMax != null && a > +c.ageMax; };
+const tooYoung = (m, c, at = today()) => { const a = age(m.birthDate, at); return a != null && c && c.ageMin !== '' && c.ageMin != null && a < +c.ageMin; };
+// Kurzer Alters-Hinweis für eine Person (oder Wartelisten-Eintrag) in einem Kurs
+function ageNote(p, c, at = today()) {
+  const a = age(p.birthDate, at);
+  if (a == null) return '';
+  if (tooOld(p, c, at)) return `<b style="color:var(--bad)">${a} J. – über Altersgrenze</b>`;
+  if (tooYoung(p, c, at)) return `<b style="color:var(--warn)">${a} J. – unter Mindestalter</b>`;
+  return a + ' J.';
+}
+const ageTagCls = (m, c) => tooOld(m, c) ? 'bad' : tooYoung(m, c) ? 'warn' : '';
+
+// ---------- Plätze und Warteliste ----------
+const hasPlaces = c => c && c.places !== '' && c.places != null;
+const waitName = w => { const m = w.memberId && member(w.memberId); return m ? fullName(m) : [w.lastName, w.firstName].filter(Boolean).join(', '); };
+const waitPerson = w => (w.memberId && member(w.memberId)) || w;
+function waiting(cid) {
+  return db.waitlist.filter(w => w.status === 'wartet' && (!cid || w.courseId === cid)).sort((a, b) => (a.addedOn || '').localeCompare(b.addedOn || '') || (a.id < b.id ? -1 : 1));
+}
+// Belegt = wer an dem Tag im Kurs ist + wer schon fest für später zugesagt ist
+function taken(c, d) {
+  const later = db.enrollments.filter(e => e.courseId === c.id && e.from > d && (!e.to || e.to >= e.from) && member(e.memberId)).length;
+  return roster(c.id, d).length + later;
+}
+const freeAt = (c, d) => hasPlaces(c) ? +c.places - taken(c, d) : null;
+function firstFree(c, horizon = 60) {
+  const t = today(), end = addDays(t, horizon);
+  const dates = [t, ...db.enrollments.filter(e => e.courseId === c.id && e.to && e.to >= t && e.to < end).map(e => addDays(e.to, 1))].sort();
+  return dates.find(d => freeAt(c, d) > 0) || null;
+}
+// Kurse mit freiem Platz (jetzt oder in den nächsten 60 Tagen) und jemandem auf der Warteliste
+function waitAlerts() {
+  return activeCourses().filter(hasPlaces).map(c => {
+    const w = waiting(c.id); if (!w.length) return null;
+    const d = firstFree(c); return d ? { c, d, free: freeAt(c, d), w } : null;
+  }).filter(Boolean);
+}
+const alertKeys = () => new Map(waitAlerts().map(a => [a.c.id, a]));
+// Neu ist ein Hinweis nur, wenn ein Kurs zusätzlich oder früher einen Platz frei bekommt
+const isFresh = (a, before) => { const b = before.get(a.c.id); return !b || a.d < b.d || a.free > b.free; };
+const REMIND = KEY + '.erinnert';
+function remindIfDue() {
+  const al = waitAlerts();
+  let last = ''; try { last = localStorage.getItem(REMIND) || ''; } catch (e) { /* egal */ }
+  if (al.length && last !== today()) remindPopup(al);
+}
+function remindPopup(al, sofort = false) {
+  try { localStorage.setItem(REMIND, today()); } catch (e) { /* egal */ }
+  const d = $('#ask');
+  d.style.width = 'min(640px,94vw)';
+  d.innerHTML = `<form method="dialog"><h2>${sofort ? 'Ein Platz wird frei' : 'Freie Plätze nachbesetzen'}</h2>
+    ${al.map(a => `<div class="card" style="margin:0;padding:12px 14px">
+      <b>${esc(a.c.name)}</b>: ${a.free} ${a.free > 1 ? 'Plätze' : 'Platz'} frei ${a.d === today() ? 'ab sofort' : 'ab ' + fmt(a.d)} · ${a.w.length} auf der Warteliste<br>
+      <span class="muted">Als Nächstes: <b>${esc(waitName(a.w[0]))}</b>${a.w[0].addedOn ? `, wartet seit ${fmt(a.w[0].addedOn)}` : ''}${a.w[0].phone ? ` · ${esc(a.w[0].phone)}` : ''}</span>
+      <div class="bar" style="margin:8px 0 0"><button class="btn pri sm" value="fill:${a.w[0].id}:${a.d}">Nachrücken lassen</button><button class="btn sm" value="list:${a.c.id}">Warteliste ansehen</button></div></div>`).join('')}
+    <div class="acts"><button class="btn" value="">${sofort ? 'Später' : 'Morgen wieder erinnern'}</button></div></form>`;
+  d.onclose = () => {
+    d.style.width = '';
+    const [act, id, date] = (d.returnValue || '').split(':');
+    if (act === 'fill') fillDialog(id, date);
+    if (act === 'list') { ui.tab = 'wait'; ui.waitCourse = id; render(); }
+  };
+  d.returnValue = ''; d.showModal();
+}
+function alertHint() {
+  const al = waitAlerts();
+  if (!al.length || ui.tab === 'wait') return '';
+  return `<div class="note">${al.map(a => `Freier Platz in <b>${esc(a.c.name)}</b> ${a.d === today() ? 'ab sofort' : 'ab ' + fmt(a.d)}, ${a.w.length} warten.`).join('<br>')}
+    <button class="btn sm pri" data-act="go" data-tab="wait">Zur Warteliste</button></div>`;
+}
+// Fragt nach, wenn ein Kurs voll ist. Ergebnis: 'ok' (eintragen), 'wait' (Warteliste) oder '' (abbrechen)
+async function capacityCheck(c, d) {
+  if (!hasPlaces(c) || freeAt(c, d) > 0) return 'ok';
+  return choose(`${c.name} ist ${d === today() ? '' : 'am ' + fmt(d) + ' '}voll (${taken(c, d)} von ${c.places} Plätzen belegt).`, [['wait', 'Auf die Warteliste setzen'], ['ok', 'Trotzdem eintragen']]);
+}
 const activeCourses = () => db.courses.filter(c => !c.archived).sort((a, b) => ((a.day ?? 9) - (b.day ?? 9)) || (a.time || '').localeCompare(b.time || '') || a.name.localeCompare(b.name, 'de'));
 
 function enrolledIds(courseId, d) {
@@ -258,7 +335,7 @@ function status(m, d = today()) {
 
 // ---------- UI-Zustand ----------
 const ui = {
-  tab: 'att', attCourse: null, attDate: today(),
+  tab: 'att', attCourse: null, attDate: today(), waitCourse: '',
   memQ: '', memShow: 'aktiv', memCourse: '',
   repPreset: 'month', repFrom: today().slice(0, 8) + '01', repTo: monthEnd(today()), repCourse: ''
 };
@@ -266,7 +343,9 @@ const ui = {
 function render() {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
   const v = $('#view');
-  v.innerHTML = sampleHint() + backupHint() + ({ att: viewAtt, mem: viewMem, crs: viewCrs, rep: viewRep, dat: viewDat }[ui.tab])();
+  const n = waiting().length;
+  $('#tabs [data-tab=wait]').innerHTML = 'Warteliste' + (n ? ` <span class="cnt">${n}</span>` : '');
+  v.innerHTML = sampleHint() + alertHint() + backupHint() + ({ att: viewAtt, mem: viewMem, crs: viewCrs, wait: viewWait, rep: viewRep, dat: viewDat }[ui.tab])();
 }
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { ui.tab = b.dataset.tab; render(); window.scrollTo(0, 0); } });
 
@@ -318,7 +397,7 @@ function viewAtt() {
     const v = att[m.id] || '';
     return `<button class="p ${v}" data-act="tick" data-id="${m.id}"><span class="box">${v === 'a' ? '✓' : v === 'e' ? 'E' : ''}</span>
       <span><span class="nm">${esc(fullName(m))}</span><br><span class="sub">${[
-        m.birthDate ? (tooOld(m, c, ui.attDate) ? `<b style="color:var(--bad)">${age(m.birthDate, ui.attDate)} J. – über Altersgrenze</b>` : age(m.birthDate, ui.attDate) + ' J.') : '',
+        ageNote(m, c, ui.attDate),
         guest ? 'Gast' : v === 'e' ? 'entschuldigt' : v === 'a' ? 'anwesend' : '',
         m.left ? 'gekündigt zum ' + fmt(m.left) : ''].filter(Boolean).join(' · ') || '&nbsp;'}</span></span></button>`;
   };
@@ -365,7 +444,7 @@ function viewMem() {
   if (!ms.length) return h + `<div class="empty">Keine Einträge.</div>`;
   h += `<div class="tw"><table><thead><tr><th>Name</th><th>Alter</th><th>Kurs(e)</th><th>Eintritt</th><th>Status</th><th class="noprint"></th></tr></thead><tbody>`;
   for (const m of ms) {
-    const cs = currentEnrollments(m, d).map(e => { const c = course(e.courseId); return `<span class="tag ${tooOld(m, c) ? 'bad' : ''}" ${tooOld(m, c) ? 'title="über der Altersgrenze des Kurses"' : ''}>${esc(courseLabel(c))}</span>`; }).join('') || '<span class="muted">–</span>';
+    const cs = currentEnrollments(m, d).map(e => { const c = course(e.courseId); const k = ageTagCls(m, c); return `<span class="tag ${k}" ${k ? `title="${k === 'bad' ? 'über der Altersgrenze' : 'unter dem Mindestalter'} des Kurses"` : ''}>${esc(courseLabel(c))}</span>`; }).join('') || '<span class="muted">–</span>';
     const st = status(m, d);
     h += `<tr><td><b>${esc(fullName(m))}</b>${m.phone ? `<br><span class="muted">${esc(m.phone)}</span>` : ''}</td><td>${m.birthDate ? `${age(m.birthDate)} J.<br><span class="muted">${fmt(m.birthDate)}</span>` : ''}</td><td>${cs}</td><td>${fmt(m.joined)}</td><td>${st.html}</td>
       <td class="noprint" style="white-space:nowrap">
@@ -390,9 +469,12 @@ function openDialog(html, onSubmit) {
     if (btn && btn.value === 'cancel') return;
     ev.preventDefault();
     const data = Object.fromEntries(new FormData(f).entries());
+    const before = alertKeys();
     const res = await onSubmit(data, btn ? btn.value : 'ok');
     if (res === false) return;
     dlg.close(); save(); render();
+    const fresh = waitAlerts().filter(a => isFresh(a, before));
+    if (fresh.length) remindPopup(fresh, true);
   };
   dlg.showModal();
   const first = f.querySelector('input,select'); if (first) first.focus();
@@ -419,10 +501,19 @@ function memDialog(id) {
       db.members = db.members.filter(x => x.id !== id);
       db.enrollments = db.enrollments.filter(e => e.memberId !== id);
       db.sessions.forEach(s => delete s.att[id]);
+      db.waitlist = db.waitlist.filter(w => w.memberId !== id);
       toast('Gelöscht'); return;
     }
     const fields = { firstName: d.firstName.trim(), lastName: d.lastName.trim(), phone: d.phone.trim(), email: d.email.trim(), birthDate: d.birthDate, joined: d.joined, note: d.note.trim() };
     if (id) { Object.assign(m, fields); toast('Gespeichert'); return; }
+    if (d.courseId) {
+      const cap = await capacityCheck(course(d.courseId), d.joined || today());
+      if (!cap) return false;
+      if (cap === 'wait') {
+        db.waitlist.push({ id: uid(), courseId: d.courseId, memberId: null, firstName: fields.firstName, lastName: fields.lastName, birthDate: fields.birthDate, phone: fields.phone, email: fields.email, note: fields.note, addedOn: today(), status: 'wartet' });
+        toast('Auf die Warteliste gesetzt'); return;
+      }
+    }
     const nm = { id: uid(), ...fields, left: null, cancelledOn: null, cancelReason: '' };
     db.members.push(nm);
     if (d.courseId) db.enrollments.push({ id: uid(), memberId: nm.id, courseId: d.courseId, from: d.joined || today(), to: null, reason: 'neu' });
@@ -446,6 +537,15 @@ function moveDialog(id) {
     const date = d.date;
     if (d.mode !== 'ende' && !d.courseId) { say('Bitte einen Kurs wählen.'); return false; }
     if (d.mode !== 'ende' && currentEnrollments(m, date).some(e => e.courseId === d.courseId && e.id !== d.fromEnr)) { say('Bereits in diesem Kurs eingetragen.'); return false; }
+    if (d.mode !== 'ende') {
+      const cap = await capacityCheck(course(d.courseId), date);
+      if (!cap) return false;
+      if (cap === 'wait') {
+        if (waiting(d.courseId).some(w => w.memberId === id)) { say('Steht schon auf der Warteliste dieses Kurses.'); return false; }
+        db.waitlist.push({ id: uid(), courseId: d.courseId, memberId: id, firstName: m.firstName, lastName: m.lastName, birthDate: m.birthDate || '', phone: m.phone || '', email: m.email || '', note: d.mode === 'wechsel' ? 'möchte wechseln' : '', addedOn: today(), status: 'wartet' });
+        toast('Auf die Warteliste gesetzt'); return;
+      }
+    }
     if (d.mode === 'wechsel' || d.mode === 'ende') {
       const e = db.enrollments.find(x => x.id === d.fromEnr);
       if (date <= e.from) { if (!(await ask('Das Datum liegt am oder vor dem Kursbeginn. Kurszuordnung komplett entfernen?', { ok: 'Entfernen', danger: true }))) return false; db.enrollments = db.enrollments.filter(x => x !== e); }
@@ -456,8 +556,8 @@ function moveDialog(id) {
     if (d.mode !== 'ende') db.enrollments.push({ id: uid(), memberId: id, courseId: d.courseId, from: date, to: m.left && m.left >= date ? m.left : null, reason: wasGuest || !db.enrollments.some(x => x.memberId === id) ? 'neu' : d.mode === 'wechsel' ? 'wechsel' : 'zusatz' });
     toast(d.mode === 'wechsel' ? 'Kurswechsel gespeichert' : d.mode === 'ende' ? 'Aus Kurs ausgetragen' : 'Kurs hinzugefügt');
   });
-  const sync = () => { $('#mvTo').style.display = $('#mvMode').value === 'ende' ? 'none' : ''; };
-  $('#mvMode').onchange = sync; sync();
+  const showTo = () => { $('#mvTo').style.display = $('#mvMode').value === 'ende' ? 'none' : ''; };
+  $('#mvMode').onchange = showTo; showTo();
 }
 
 function cancelDialog(id) {
@@ -480,7 +580,9 @@ function cancelDialog(id) {
     db.enrollments.filter(e => e.memberId === id && (!e.to || e.to > d.left || (old && e.to === old))).forEach(e => { e.to = d.left; });
     db.enrollments = db.enrollments.filter(e => !(e.memberId === id && e.from > d.left));
     Object.assign(m, { left: d.left, cancelledOn: d.cancelledOn, cancelReason: d.cancelReason });
-    toast('Kündigung gespeichert');
+    const open = db.waitlist.filter(w => w.memberId === id && w.status === 'wartet');
+    open.forEach(w => Object.assign(w, { status: 'abgesagt', doneOn: d.cancelledOn, note: [w.note, 'Austritt'].filter(Boolean).join(' · ') }));
+    toast('Kündigung gespeichert' + (open.length ? ` – ${open.length} Wartelisten-Eintrag${open.length > 1 ? 'e' : ''} beendet` : ''));
   });
 }
 
@@ -490,8 +592,12 @@ function viewCrs() {
   const cs = [...activeCourses(), ...db.courses.filter(c => c.archived)];
   let h = `<h2>Kurse</h2><div class="bar"><span class="grow"></span><button class="btn pri" data-act="crsNew">+ Kurs</button></div>`;
   if (!cs.length) return h + `<div class="empty">Noch keine Kurse.</div>`;
-  h += `<div class="tw"><table><thead><tr><th>Kurs</th><th>Tag / Zeit</th><th>Alter</th><th>Trainer/in</th><th class="n">Teilnehmer</th><th></th></tr></thead><tbody>`;
-  for (const c of cs) h += `<tr><td><b>${esc(c.name)}</b>${c.archived ? ' <span class="tag">archiviert</span>' : ''}</td><td>${c.day !== '' && c.day != null ? DAYS[c.day] : '–'} ${esc(c.time || '')}</td><td>${esc(ageRange(c))}</td><td>${esc(c.trainer || '')}</td><td class="n">${roster(c.id, d).length}${(() => { const n = roster(c.id, d).filter(m => tooOld(m, c)).length; return n ? `<br><span class="tag bad">${n} über Altersgrenze</span>` : ''; })()}</td>
+  h += `<div class="tw"><table><thead><tr><th>Kurs</th><th>Tag / Zeit</th><th>Alter</th><th>Trainer/in</th><th class="n">Belegt</th><th class="n">Warteliste</th><th></th></tr></thead><tbody>`;
+  for (const c of cs) h += `<tr><td><b>${esc(c.name)}</b>${c.archived ? ' <span class="tag">archiviert</span>' : ''}</td><td>${c.day !== '' && c.day != null ? DAYS[c.day] : '–'} ${esc(c.time || '')}</td><td>${esc(ageRange(c))}</td><td>${esc(c.trainer || '')}</td><td class="n">${(() => {
+      const r = roster(c.id, d), old = r.filter(m => tooOld(m, c)).length, young = r.filter(m => tooYoung(m, c)).length;
+      const f = freeAt(c, d);
+      return `${r.length}${hasPlaces(c) ? ` von ${c.places}` : ''}${f != null ? `<br><span class="tag ${f > 0 ? 'ok' : 'bad'}">${f > 0 ? f + ' frei' : f < 0 ? -f + ' zu viel' : 'voll'}</span>` : ''}${old ? `<br><span class="tag bad">${old} über Altersgrenze</span>` : ''}${young ? `<br><span class="tag warn">${young} unter Mindestalter</span>` : ''}`;
+    })()}</td><td class="n">${waiting(c.id).length ? `<button class="btn sm" data-act="waitOf" data-id="${c.id}">${waiting(c.id).length} warten</button>` : '–'}</td>
     <td><button class="btn sm" data-act="crsEdit" data-id="${c.id}">Bearbeiten</button></td></tr>`;
   return h + `</tbody></table></div>`;
 }
@@ -503,6 +609,7 @@ function crsDialog(id) {
     <div class="row"><label class="f">Wochentag<select name="day"><option value="">unregelmäßig</option>${[1, 2, 3, 4, 5, 6, 0].map(i => `<option value="${i}" ${String(c.day) === String(i) ? 'selected' : ''}>${DAYS[i]}</option>`).join('')}</select></label>
     <label class="f">Uhrzeit<input name="time" type="time" value="${esc(c.time)}"></label></div>
     <label class="f">Trainer/in<input name="trainer" value="${esc(c.trainer)}"></label>
+    <label class="f">Plätze (optional, leer = unbegrenzt)<input name="places" type="number" min="0" max="500" inputmode="numeric" value="${c.places ?? ''}"></label>
     <div class="row"><label class="f">Alter von (Jahre, optional)<input name="ageMin" type="number" min="0" max="120" inputmode="numeric" value="${c.ageMin ?? ''}"></label>
     <label class="f">Alter bis (Jahre, optional)<input name="ageMax" type="number" min="0" max="120" inputmode="numeric" value="${c.ageMax ?? ''}"></label></div>
     ${id ? `<label><input type="checkbox" name="archived" ${c.archived ? 'checked' : ''} style="min-height:auto"> Archiviert (Kurs läuft nicht mehr)</label>` : ''}
@@ -510,9 +617,95 @@ function crsDialog(id) {
       <button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Speichern</button></div>`,
   (d, act) => {
     if (act === 'delete') { db.courses = db.courses.filter(x => x.id !== id); return; }
-    const f = { name: d.name.trim(), day: d.day === '' ? '' : +d.day, time: d.time, trainer: d.trainer.trim(), ageMin: d.ageMin === '' ? '' : +d.ageMin, ageMax: d.ageMax === '' ? '' : +d.ageMax, archived: !!d.archived };
+    const f = { name: d.name.trim(), day: d.day === '' ? '' : +d.day, time: d.time, trainer: d.trainer.trim(), ageMin: d.ageMin === '' ? '' : +d.ageMin, ageMax: d.ageMax === '' ? '' : +d.ageMax, places: d.places === '' ? '' : +d.places, archived: !!d.archived };
     if (id) Object.assign(c, f); else db.courses.push({ id: uid(), ...f });
     toast('Gespeichert');
+  });
+}
+
+// ---------- Warteliste ----------
+function weeksSince(d) { const w = Math.floor((new Date(today() + 'T12:00') - new Date(d + 'T12:00')) / 6048e5); return w < 1 ? 'seit diese Woche' : w === 1 ? '1 Woche' : w + ' Wochen'; }
+function viewWait() {
+  const cs = activeCourses().filter(c => !ui.waitCourse || c.id === ui.waitCourse);
+  let h = `<h2>Warteliste</h2><div class="bar">
+    <select id="waitCourse"><option value="">Alle Kurse</option>${activeCourses().map(c => `<option value="${c.id}" ${ui.waitCourse === c.id ? 'selected' : ''}>${esc(c.name)}${waiting(c.id).length ? ` (${waiting(c.id).length})` : ''}</option>`).join('')}</select>
+    <span class="grow"></span><button class="btn pri" data-act="waitNew">+ Auf die Warteliste</button></div>`;
+  const shown = cs.filter(c => waiting(c.id).length || ui.waitCourse);
+  if (!shown.length) h += `<div class="empty">Niemand wartet.${activeCourses().some(hasPlaces) ? '' : '<br><br>Tipp: Unter „Kurse“ die Anzahl der Plätze eintragen. Dann zeigt die App freie Plätze an und erinnert ans Nachbesetzen.'}</div>`;
+  for (const c of shown) {
+    const w = waiting(c.id), f = freeAt(c, today()), nx = firstFree(c);
+    h += `<h3>${esc(c.name)} <span class="muted" style="font-weight:400">· ${hasPlaces(c) ? `${taken(c, today())} von ${c.places} Plätzen belegt` : 'keine Platzzahl festgelegt'}</span>
+      ${f > 0 ? `<span class="tag ok">${f} frei</span>` : nx ? `<span class="tag ok">frei ab ${fmt(nx)}</span>` : hasPlaces(c) ? '<span class="tag bad">voll</span>' : ''}</h3>`;
+    if (!w.length) { h += `<p class="muted">Niemand wartet auf diesen Kurs.</p>`; continue; }
+    h += `<div class="tw"><table><thead><tr><th class="n">Nr.</th><th>Name</th><th>Alter</th><th>Wartet seit</th><th>Kontakt</th><th>Notiz</th><th class="noprint"></th></tr></thead><tbody>
+      ${w.map((x, i) => { const p = waitPerson(x); return `<tr><td class="n">${i + 1}</td><td><b>${esc(waitName(x))}</b>${x.memberId ? '<br><span class="tag">schon Mitglied</span>' : ''}</td>
+        <td>${ageNote(p, c) || '–'}</td><td>${x.addedOn ? `${fmt(x.addedOn)}<br><span class="muted">${weeksSince(x.addedOn)}</span>` : '–'}</td>
+        <td>${esc(p.phone || '')}${p.email ? `<br><span class="muted">${esc(p.email)}</span>` : ''}</td><td>${esc(x.note || '')}</td>
+        <td class="noprint" style="white-space:nowrap"><button class="btn sm ${i === 0 && (f > 0 || nx) ? 'pri' : ''}" data-act="waitFill" data-id="${x.id}">Nachrücken</button>
+          <button class="btn sm" data-act="waitEdit" data-id="${x.id}">Bearbeiten</button></td></tr>`; }).join('')}
+    </tbody></table></div>`;
+  }
+  const done = db.waitlist.filter(x => x.status !== 'wartet' && (!ui.waitCourse || x.courseId === ui.waitCourse)).sort((a, b) => (b.doneOn || '').localeCompare(a.doneOn || ''));
+  if (done.length) h += `<details style="margin-top:16px"><summary class="muted" style="cursor:pointer">Erledigte Einträge (${done.length})</summary><div class="tw" style="margin-top:8px"><table><thead><tr><th>Name</th><th>Kurs</th><th>Wartete seit</th><th>Ergebnis</th><th></th></tr></thead><tbody>
+    ${done.map(x => `<tr><td>${esc(waitName(x))}</td><td>${esc(courseLabel(course(x.courseId)))}</td><td>${fmt(x.addedOn)}</td><td>${x.status === 'aufgenommen' ? `<span class="tag ok">aufgenommen ${fmt(x.doneOn)}</span>` : `<span class="tag">abgesagt ${fmt(x.doneOn)}</span>`}</td>
+      <td><button class="btn sm bad" data-act="waitDel" data-id="${x.id}">Löschen</button></td></tr>`).join('')}</tbody></table></div></details>`;
+  return h;
+}
+function waitDialog(id, courseId) {
+  const w = id ? db.waitlist.find(x => x.id === id) : { courseId: courseId || ui.waitCourse || '', memberId: '', firstName: '', lastName: '', birthDate: '', phone: '', email: '', note: '', addedOn: today() };
+  const others = db.members.filter(m => !m.left || m.left >= today()).sort(byName);
+  openDialog(`<h2>${id ? 'Wartelisten-Eintrag' : 'Auf die Warteliste setzen'}</h2>
+    <label class="f">Kurs<select name="courseId" required>${courseOptions(w.courseId, false)}</select></label>
+    <label class="f">Schon Mitglied? (z. B. Wechsel- oder Zusatzwunsch)<select name="memberId" id="wMem"><option value="">– neue Person –</option>${others.map(m => `<option value="${m.id}" ${w.memberId === m.id ? 'selected' : ''}>${esc(fullName(m))}</option>`).join('')}</select></label>
+    <div id="wNew"><div class="row"><label class="f">Vorname<input name="firstName" value="${esc(w.firstName)}"></label><label class="f">Nachname<input name="lastName" value="${esc(w.lastName)}"></label></div>
+    <div class="row"><label class="f">Geburtsdatum<input name="birthDate" type="date" value="${w.birthDate || ''}"></label><label class="f">Telefon<input name="phone" type="tel" value="${esc(w.phone)}"></label></div>
+    <label class="f">E-Mail<input name="email" type="email" value="${esc(w.email)}"></label></div>
+    <div class="row"><label class="f">Wartet seit<input name="addedOn" type="date" value="${w.addedOn || today()}" required></label><span></span></div>
+    <label class="f">Notiz<textarea name="note" rows="2">${esc(w.note)}</textarea></label>
+    <div class="acts">${id ? '<button class="btn bad" value="remove" formnovalidate>Von der Liste nehmen</button><span class="grow"></span>' : ''}
+      <button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Speichern</button></div>`,
+  async (d, act) => {
+    if (act === 'remove') {
+      if (!(await ask(`${waitName(w)} von der Warteliste nehmen (z. B. kein Interesse mehr)? Der Eintrag bleibt unter „Erledigt“ sichtbar.`, { ok: 'Von der Liste nehmen', danger: true }))) return false;
+      Object.assign(w, { status: 'abgesagt', doneOn: today() }); toast('Von der Warteliste genommen'); return;
+    }
+    if (!d.memberId && !d.lastName.trim()) { say('Bitte Nachname angeben oder ein Mitglied wählen.'); return false; }
+    if (!id && d.memberId && waiting(d.courseId).some(x => x.memberId === d.memberId)) { say('Steht schon auf der Warteliste dieses Kurses.'); return false; }
+    if (!id && d.memberId && currentEnrollments(member(d.memberId)).some(e => e.courseId === d.courseId)) { say('Ist bereits in diesem Kurs.'); return false; }
+    const f = { courseId: d.courseId, memberId: d.memberId || null, firstName: d.firstName.trim(), lastName: d.lastName.trim(), birthDate: d.birthDate, phone: d.phone.trim(), email: d.email.trim(), addedOn: d.addedOn, note: d.note.trim() };
+    if (f.memberId) { const m = member(f.memberId); Object.assign(f, { firstName: m.firstName, lastName: m.lastName, birthDate: m.birthDate || '', phone: m.phone || '', email: m.email || '' }); }
+    if (id) Object.assign(w, f); else db.waitlist.push({ id: uid(), ...f, status: 'wartet' });
+    toast(id ? 'Gespeichert' : 'Auf die Warteliste gesetzt');
+  });
+  const showNew = () => { $('#wNew').style.display = $('#wMem').value ? 'none' : ''; };
+  $('#wMem').onchange = showNew; showNew();
+}
+function fillDialog(wid, date) {
+  const w = db.waitlist.find(x => x.id === wid); if (!w || w.status !== 'wartet') return;
+  const c = course(w.courseId), p = waitPerson(w);
+  const m = w.memberId && member(w.memberId);
+  const cur = m ? currentEnrollments(m).filter(e => e.courseId !== c.id) : [];
+  const start = date || firstFree(c) || today();
+  openDialog(`<h2>Nachrücken in ${esc(c.name)}</h2>
+    <p style="margin:0"><b>${esc(waitName(w))}</b>${age(p.birthDate) != null ? ' · ' + ageNote(p, c, start) : ''}<br>
+    <span class="muted">Wartet seit ${fmt(w.addedOn)}${p.phone ? ' · ' + esc(p.phone) : ''}${p.email ? ' · ' + esc(p.email) : ''}</span></p>
+    ${w.note ? `<p class="muted" style="margin:0">Notiz: ${esc(w.note)}</p>` : ''}
+    ${cur.length ? `<label class="f">Bisherige Kurse<select name="mode"><option value="zusatz">behalten (zusätzlicher Kurs)</option>${cur.map(e => `<option value="${e.id}">${esc(courseLabel(course(e.courseId)))} endet (Kurswechsel)</option>`).join('')}</select></label>` : ''}
+    <label class="f">Aufnahme ab<input type="date" name="date" value="${start}" required></label>
+    <p class="muted" style="margin:0">${m ? 'Die Person wird dem Kurs zugeordnet.' : 'Die Person wird als Mitglied angelegt und dem Kurs zugeordnet.'} Der Eintrag wandert in „Erledigt“.</p>
+    <div class="acts"><button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Aufnehmen</button></div>`,
+  async d => {
+    if (hasPlaces(c) && freeAt(c, d.date) <= 0 && !(await ask(`${c.name} ist am ${fmt(d.date)} noch voll (${taken(c, d.date)} von ${c.places}). Trotzdem aufnehmen?`, { ok: 'Trotzdem aufnehmen' }))) return false;
+    let mm = m;
+    if (!mm) {
+      mm = { id: uid(), firstName: w.firstName, lastName: w.lastName, phone: w.phone, email: w.email, birthDate: w.birthDate, joined: d.date, note: w.note, left: null, cancelledOn: null, cancelReason: '' };
+      db.members.push(mm);
+    } else if (mm.guest) { mm.guest = false; mm.joined = d.date; }
+    let reason = m ? 'zusatz' : 'neu';
+    if (d.mode && d.mode !== 'zusatz') { const e = db.enrollments.find(x => x.id === d.mode); if (e) { e.to = addDays(d.date, -1); reason = 'wechsel'; } }
+    db.enrollments.push({ id: uid(), memberId: mm.id, courseId: c.id, from: d.date, to: mm.left && mm.left >= d.date ? mm.left : null, reason, fromWait: w.id });
+    Object.assign(w, { status: 'aufgenommen', doneOn: d.date, memberId: mm.id });
+    toast(`${fullName(mm)} aufgenommen`);
   });
 }
 
@@ -581,7 +774,10 @@ function computeReport(s, e, courseId) {
         joins: joins.filter(m => m.joined.startsWith(ym)).length, cancels: cancels.filter(m => m.cancelledOn.startsWith(ym)).length });
     }
   }
-  return { cs, start: activeAt(s), end: activeAt(e), trials, joins, cancels, leaves, moves, perCourse, rows, months };
+  const inCourse = x => !courseId || x.courseId === courseId;
+  const waitNow = db.waitlist.filter(x => x.status === 'wartet' && inCourse(x)).length;
+  const fromWait = db.waitlist.filter(x => x.status === 'aufgenommen' && inRange(x.doneOn, s, e) && inCourse(x));
+  return { cs, waitNow, fromWait, start: activeAt(s), end: activeAt(e), trials, joins, cancels, leaves, moves, perCourse, rows, months };
 }
 
 let lastReport = null;
@@ -601,6 +797,8 @@ function viewRep() {
     <div class="tile"><b>${r.leaves.length}</b><span>Austritte</span></div>
     <div class="tile"><b>${r.moves.length}</b><span>Kurswechsel</span></div>
     <div class="tile"><b>${r.trials.length}</b><span>Probetrainings, davon ${r.trials.filter(m => !m.guest).length} angemeldet</span></div>
+    <div class="tile"><b>${r.fromWait.length}</b><span>von der Warteliste aufgenommen${r.fromWait.length ? `, Ø ${Math.round(r.fromWait.reduce((t, x) => t + (new Date(x.doneOn) - new Date(x.addedOn)) / 6048e5, 0) / r.fromWait.length)} Wochen gewartet` : ''}</span></div>
+    <div class="tile"><b>${r.waitNow}</b><span>warten aktuell</span></div>
   </div>
   <h3>Kurse <button class="btn sm noprint" data-act="csv" data-t="courses">CSV</button></h3>
   <div class="tw"><table><thead><tr><th>Kurs</th><th class="n">Teiln. Beginn</th><th class="n">Teiln. Ende</th><th class="n">Zugänge</th><th class="n">Abgänge</th><th class="n">Termine</th><th class="n">Ø anwesend</th><th class="n">Quote</th></tr></thead><tbody>
@@ -842,7 +1040,7 @@ function viewDat() {
     <div class="bar"><label class="btn pri">Excel-Datei wählen<input type="file" accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" id="csvFile" multiple hidden></label>
     <button class="btn" data-act="csvTemplate">Vorlage herunterladen</button></div></div>
   <div class="card"><h3 style="margin-top:0">Export</h3>
-    <div class="bar"><button class="btn" data-act="exportMembers">Mitgliederliste als CSV</button></div></div>
+    <div class="bar"><button class="btn" data-act="exportMembers">Mitgliederliste als CSV</button><button class="btn" data-act="exportWait">Warteliste als CSV</button></div></div>
   <div class="card"><h3 style="margin-top:0">Zum Ausprobieren</h3>
     <p>Lädt erfundene Beispieldaten: 6 Kurse, rund 60 Personen, Anwesenheiten seit Januar 2026, Kündigungen, Kurswechsel und Probetrainings. Ersetzt die aktuellen Daten.</p>
     <div class="bar"><button class="btn" data-act="sample">Beispieldaten laden</button></div></div>
@@ -865,9 +1063,9 @@ function sampleData() {
   const d0 = empty();
   db = d0;
   const C = [
-    ['Seniorengymnastik', 1, '10:00', 'Helga', 60, ''], ['Kinderturnen 4–6 J.', 1, '15:30', 'Jana', 4, 6], ['Eltern-Kind-Turnen', 2, '10:00', 'Jana', 1, 3],
-    ['Yoga', 3, '19:00', 'Mira', 16, ''], ['Rückenfit', 4, '18:00', 'Tobias', 18, ''], ['Zumba', 5, '18:30', 'Lea', 14, '']
-  ].map(([name, day, time, trainer, ageMin, ageMax]) => ({ id: uid(), name, day, time, trainer, ageMin, ageMax, archived: false }));
+    ['Seniorengymnastik', 1, '10:00', 'Helga', 60, '', 14], ['Kinderturnen 4–6 J.', 1, '15:30', 'Jana', 4, 6, 12], ['Eltern-Kind-Turnen', 2, '10:00', 'Jana', 1, 3, 10],
+    ['Yoga', 3, '19:00', 'Mira', 16, '', 12], ['Rückenfit', 4, '18:00', 'Tobias', 18, '', 12], ['Zumba', 5, '18:30', 'Lea', 14, '', 15]
+  ].map(([name, day, time, trainer, ageMin, ageMax, places]) => ({ id: uid(), name, day, time, trainer, ageMin, ageMax, places, archived: false }));
   const BIRTH = [['1944-01-01', '1962-12-31'], ['2019-06-01', '2022-12-31'], ['2022-06-01', '2025-06-30'], ['1965-01-01', '2002-12-31'], ['1955-01-01', '1995-12-31'], ['1975-01-01', '2008-12-31']];
   d0.courses = C;
   const FIRST = ['Anna', 'Ben', 'Clara', 'David', 'Emma', 'Felix', 'Greta', 'Hannah', 'Ida', 'Jonas', 'Karla', 'Leon', 'Mia', 'Noah', 'Olivia', 'Paul', 'Rosa', 'Samuel', 'Tilda', 'Uwe', 'Vera', 'Wilhelm', 'Yara', 'Zoe', 'Brigitte', 'Dieter', 'Elke', 'Gerd', 'Heike', 'Karin', 'Monika', 'Petra', 'Renate', 'Sabine', 'Thomas', 'Ursula', 'Lina', 'Mats', 'Nele', 'Ole', 'Pia', 'Theo', 'Ella', 'Finn', 'Luisa', 'Milan', 'Sophie', 'Erik'];
@@ -887,18 +1085,23 @@ function sampleData() {
     }
   });
   // Zusatzkurse
-  d0.members.slice(0).filter(() => rnd() < .1).forEach(m => {
-    const c = pick(C.filter(c => !d0.enrollments.some(e => e.memberId === m.id && e.courseId === c.id)));
+  const ADULT = [C[3], C[4], C[5]]; // Wechsel und Zusatzkurse nur unter Erwachsenenkursen
+  const inAdult = m => d0.enrollments.some(e => e.memberId === m.id && ADULT.includes(course(e.courseId)));
+  d0.members.slice(0).filter(m => inAdult(m) && rnd() < .15).forEach(m => {
+    const c = pick(ADULT.filter(c => !d0.enrollments.some(e => e.memberId === m.id && e.courseId === c.id)));
+    if (!c) return;
     enrol(m, c, randDate(m.joined > '2026-01-01' ? m.joined : '2026-01-01', addDays(end, -5)), 'zusatz');
   });
   const actives = () => d0.members.filter(m => !m.left && !m.guest);
   // Kurswechsel
   for (let k = 0; k < 5; k++) {
-    const m = pick(actives());
-    const e = d0.enrollments.find(x => x.memberId === m.id && !x.to);
+    const m = pick(actives().filter(inAdult));
+    const e = d0.enrollments.find(x => x.memberId === m.id && !x.to && ADULT.includes(course(x.courseId)));
+    if (!e) continue;
     const date = randDate(e.from > '2026-02-01' ? addDays(e.from, 14) : '2026-02-01', addDays(end, -7));
     if (date <= e.from) continue;
-    const c = pick(C.filter(c => c.id !== e.courseId && !d0.enrollments.some(x => x.memberId === m.id && x.courseId === c.id && !x.to)));
+    const c = pick(ADULT.filter(c => c.id !== e.courseId && !d0.enrollments.some(x => x.memberId === m.id && x.courseId === c.id && !x.to)));
+    if (!c) continue;
     e.to = addDays(date, -1); enrol(m, c, date, 'wechsel');
   }
   // Kündigungen
@@ -932,6 +1135,16 @@ function sampleData() {
         d0.sessions.filter(x => x.courseId === s.courseId && x.date >= from).forEach(x => { const r = rnd(); if (r < rel[m.id]) x.att[m.id] = 'a'; }); }
     }
   }
+  // Plätze: Eltern-Kind-Turnen genau voll, Kinderturnen mit einem freien Platz
+  C[2].places = roster(C[2].id, end).length + d0.enrollments.filter(e => e.courseId === C[2].id && e.from > end).length;
+  C[1].places = roster(C[1].id, end).length + 1;
+  // Warteliste: erfundene Personen, teils schon Mitglied (Wechselwunsch)
+  const WAIT = [[2, 'Lotta', 'Sommer', '2024-03-14', '2026-09-02'], [2, 'Jakob', 'Engel', '2024-11-20', '2026-10-15'], [2, 'Mila', 'Brandt', '2025-01-08', '2026-11-30'],
+    [1, 'Henri', 'Pohl', '2021-05-30', '2026-08-20'], [4, 'Bernd', 'Arnold', '1968-02-11', '2026-11-05']];
+  for (const [ci, firstName, lastName, birthDate, addedOn] of WAIT) d0.waitlist.push({ id: uid(), courseId: C[ci].id, memberId: null, firstName, lastName, birthDate, phone: '0170 ' + String(1000000 + Math.floor(rnd() * 8999999)), email: '', note: '', addedOn, status: 'wartet' });
+  const switcher = roster(C[2].id, end).find(m => age(m.birthDate) >= 3);
+  if (switcher) d0.waitlist.push({ id: uid(), courseId: C[1].id, memberId: switcher.id, firstName: switcher.firstName, lastName: switcher.lastName, birthDate: switcher.birthDate, phone: switcher.phone, email: '', note: 'möchte wechseln', addedOn: '2026-10-01', status: 'wartet' });
+  d0.waitlist.push({ id: uid(), courseId: C[3].id, memberId: null, firstName: 'Sanne', lastName: 'Kühn', birthDate: '1990-07-07', phone: '', email: '', note: '', addedOn: '2026-03-01', status: 'abgesagt', doneOn: '2026-05-10' });
   return d0;
 }
 async function loadSample() {
@@ -967,6 +1180,13 @@ document.addEventListener('click', async e => {
     case 'memCancel': cancelDialog(id); break;
     case 'crsNew': crsDialog(); break;
     case 'crsEdit': crsDialog(id); break;
+    case 'waitNew': waitDialog(); break;
+    case 'waitEdit': waitDialog(id); break;
+    case 'waitFill': fillDialog(id); break;
+    case 'waitOf': ui.tab = 'wait'; ui.waitCourse = id; render(); break;
+    case 'waitDel': if (await ask('Diesen erledigten Eintrag endgültig löschen?', { ok: 'Löschen', danger: true })) { db.waitlist = db.waitlist.filter(x => x.id !== id); save(); render(); } break;
+    case 'exportWait': download(`warteliste_${today()}.csv`, toCsv([['Kurs', 'Nr.', 'Nachname', 'Vorname', 'Geburtsdatum', 'Alter', 'Wartet seit', 'Telefon', 'E-Mail', 'Notiz', 'Status'],
+      ...activeCourses().flatMap(c => waiting(c.id).map((w, i) => { const p = waitPerson(w); return [c.name, i + 1, p.lastName, p.firstName, fmt(p.birthDate), age(p.birthDate) ?? '', fmt(w.addedOn), p.phone, p.email, w.note, 'wartet']; }))]), 'text/csv'); break;
     case 'preset': setPreset(b.dataset.p); render(); break;
     case 'print': window.print(); break;
     case 'csv': reportCsv(b.dataset.t); break;
@@ -1011,6 +1231,7 @@ document.addEventListener('change', e => {
   if (t.id === 'attDate' && t.value) { ui.attDate = t.value; render(); }
   if (t.id === 'memShow') { ui.memShow = t.value; render(); }
   if (t.id === 'memCourse') { ui.memCourse = t.value; render(); }
+  if (t.id === 'waitCourse') { ui.waitCourse = t.value; render(); }
   if (t.id === 'repFrom' || t.id === 'repTo') { if (t.value) { ui[t.id] = t.value; ui.repPreset = ''; render(); } }
   if (t.id === 'repCourse') { ui.repCourse = t.value; render(); }
   if (t.id === 'csvFile' && t.files.length) { importFiles([...t.files]); t.value = ''; }
@@ -1049,8 +1270,9 @@ render(); syncStatus();
   }
   if (m && serverHere && !sync.on) await connect(location.origin, m[1]);
   else if (ui.tab === 'dat') render();
-  doSync();
+  await doSync();
+  if (!document.querySelector('dialog[open]')) remindIfDue();
 })();
 setInterval(doSync, 60000);
 addEventListener('online', () => doSync());
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') doSync(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { doSync(); if (!document.querySelector('dialog[open]')) remindIfDue(); } });

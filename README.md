@@ -40,6 +40,14 @@ Das Fenster muss offen bleiben, solange abgeglichen werden soll.
 - Im WLAN werden Daten und Zugangscode **unverschlüsselt** (http) übertragen. Im eigenen, per WPA2/WPA3 geschützten WLAN ist das vertretbar. In einem offenen Gäste-WLAN lieber Tailscale verwenden.
 - **Ohne Server** funktioniert die App weiter wie bisher, nur auf dem einen Gerät. Sicherung dann über **Daten → Sicherung herunterladen**.
 
+## Plätze und Warteliste
+- Unter **Kurse → Bearbeiten** die Anzahl der **Plätze** eintragen. Die Kursübersicht zeigt dann „belegt 12 von 15“ und freie Plätze.
+- Wer in einen vollen Kurs soll, kann direkt auf die **Warteliste** gesetzt werden. Einträge gehen auch über den Tab **Warteliste**, ebenso für Mitglieder mit Wechsel- oder Zusatzwunsch.
+- **Erinnerung:** Ist ein Platz frei (jetzt oder in den nächsten 60 Tagen, z. B. durch eine Kündigung) und wartet jemand, erscheint ein Hinweis: einmal am Tag beim Öffnen der App und sofort, wenn eine Änderung einen Platz frei macht. „Nachrücken lassen“ legt die Person als Mitglied an und trägt sie in den Kurs ein.
+- Bei einer Kündigung werden offene Wartelisten-Einträge der Person automatisch beendet.
+- Die Erinnerung funktioniert nur, solange die App geöffnet ist oder geöffnet wird. Eine Push-Benachrichtigung bei geschlossener App gibt es nicht.
+- Altersgrenzen: Kinder über „Alter bis“ werden rot markiert, unter „Alter von“ orange.
+
 ## Excel-Import
 In der App unter **Daten → Excel-Datei wählen** einfach die **.xlsx-Datei** auswählen. Jedes Tabellenblatt wird als ein Kurs erkannt. Ein Dialog zeigt alle Blätter, dort Haken setzen und Kursnamen prüfen. Ausgeblendete Blätter werden übersprungen. Alte `.xls`-Dateien vorher in Excel als `.xlsx` speichern. CSV-Dateien gehen weiterhin.
 

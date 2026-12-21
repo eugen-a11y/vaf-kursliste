@@ -8,6 +8,7 @@ Start:  python server.py            (oder start.bat doppelklicken)
 Optionen: --port 8765  --nur-lokal (nicht im WLAN erreichbar)  --no-browser
 """
 import argparse
+import re
 import json
 import os
 import secrets
@@ -21,12 +22,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
-VERSION = 1
+VERSION = 2
 HERE = Path(__file__).resolve().parent
 APP_DIR = HERE.parent
 # Daten bewusst außerhalb des Programmordners, damit ein Update sie nie überschreibt.
 DATA_DIR = Path(os.environ.get('KURSLISTE_DATEN', Path.home() / 'Kursliste-Daten'))
-COLS = ('courses', 'members', 'enrollments', 'sessions')
+COLS = ('courses', 'members', 'enrollments', 'sessions', 'waitlist')
+# Weitere Datenarten der App werden automatisch mitgespeichert (kein Server-Update nötig).
+COL_NAME = re.compile(r'^[a-z]{1,30}$')
+MAX_COLS = 40
 MAX_BODY = 50 * 1024 * 1024
 KEEP_BACKUPS = 60
 
@@ -103,7 +107,12 @@ class Store:
         with self.lock:
             cols = self.data['cols']
             changed = False
-            for c in COLS:
+            names = [c for c in changes if isinstance(c, str) and COL_NAME.match(c)]
+            for c in names:
+                if c not in cols:
+                    if len(cols) >= MAX_COLS:
+                        continue
+                    cols[c] = {}
                 for rec in changes.get(c) or []:
                     if not isinstance(rec, dict) or not rec.get('id'):
                         continue
@@ -125,11 +134,11 @@ class Store:
                     changed = True
             if changed:
                 self.save()
-            out = {c: [r for r in cols[c].values() if r.get('_seq', 0) > since] for c in COLS}
-            return {'seq': self.data['seq'], 'changes': out, 'serverTime': int(time.time() * 1000)}
+            out = {c: [r for r in cols[c].values() if r.get('_seq', 0) > since] for c in cols}
+            return {'version': VERSION, 'seq': self.data['seq'], 'changes': out, 'serverTime': int(time.time() * 1000)}
 
     def counts(self):
-        return {c: sum(1 for r in self.data['cols'][c].values() if not r.get('deleted')) for c in COLS}
+        return {c: sum(1 for r in v.values() if not r.get('deleted')) for c, v in self.data['cols'].items()}
 
 
 def lan_addresses():
@@ -250,7 +259,7 @@ def main():
     print(f'  Am Rechner öffnen:  {local}')
     print(f'  Zugangscode:        {cfg["token"]}')
     print(f'  Daten:              {store.file}')
-    print(f'  Bestand:            {n["members"]} Personen, {n["courses"]} Kurse, {n["sessions"]} Termine\n')
+    print(f'  Bestand:            {n.get("members", 0)} Personen, {n.get("courses", 0)} Kurse, {n.get("sessions", 0)} Termine, {n.get("waitlist", 0)} Wartelisten-Einträge\n')
     if not args.nur_lokal:
         for ip in lan_addresses():
             print(f'  Adresse fürs Tablet (in der App unter Daten eintragen):  http://{ip}:{args.port}')
