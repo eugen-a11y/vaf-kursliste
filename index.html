@@ -47,9 +47,16 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--pri)}
 .chip small{display:block;color:var(--mut);font-size:12px}
 .chip small{font-weight:400}
 .chip:hover{background:var(--hov);border-color:#7b9ef0}
-.chip.today{border-style:solid;border-color:#7b9ef0}
-.chip.on{background:var(--pri2);border:2px solid var(--pri);color:var(--pri)}
-.chip.on small{color:var(--pri)}
+.chip.today{background:var(--pri2);border:2px solid #7b9ef0;color:var(--ink);padding:12px 18px;font-size:17px}
+.chip.today small{color:var(--pri);font-size:13px}
+.chip.on{background:var(--pri);border:2px solid var(--pri);color:#fff;box-shadow:0 3px 10px rgba(59,110,240,.35)}
+.chip.on small{color:#dce6fd}
+.chips.other{align-items:center;gap:6px}
+.chips.other .chip:not(.on){opacity:.75;padding:6px 12px;min-height:38px;font-size:14px}
+.chips.other .chip small{font-size:11px}
+.daylbl{font-size:12px;font-weight:700;color:#888;text-transform:uppercase;letter-spacing:.04em;margin:4px 0 8px}
+.datebar .dlong{font-size:17px;margin-left:6px}
+.datebar .tag{font-size:13px;padding:6px 12px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
 .p{border:2px solid #e3e6eb;background:var(--card);color:var(--ink);border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.05);padding:14px;min-height:72px;display:flex;align-items:center;gap:12px;cursor:pointer;user-select:none;text-align:left;width:100%}
 .p .box{width:36px;height:36px;border-radius:10px;border:2px solid var(--line);display:grid;place-items:center;font-weight:700;flex:none;font-size:18px}

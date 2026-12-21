@@ -316,6 +316,8 @@ async function capacityCheck(c, d) {
   if (!hasPlaces(c) || freeAt(c, d) > 0) return 'ok';
   return choose(`${c.name} ist ${d === today() ? '' : 'am ' + fmt(d) + ' '}voll (${taken(c, d)} von ${c.places} Plätzen belegt).`, [['wait', 'Auf die Warteliste setzen'], ['ok', 'Trotzdem eintragen']]);
 }
+// Findet der Kurs an diesem Wochentag statt? (Kurse ohne festen Tag nie)
+const onDay = (c, wd) => c.day !== '' && c.day != null && +c.day === wd;
 const activeCourses = () => db.courses.filter(c => !c.archived).sort((a, b) => ((a.day ?? 9) - (b.day ?? 9)) || (a.time || '').localeCompare(b.time || '') || a.name.localeCompare(b.name, 'de'));
 
 function enrolledIds(courseId, d) {
@@ -370,18 +372,22 @@ function viewAtt() {
   const cs = activeCourses();
   if (!cs.length) return `<h2>Anwesenheit</h2><div class="empty">Noch keine Kurse angelegt.<br><br><button class="btn pri" data-act="go" data-tab="crs">Kurs anlegen</button> oder <button class="btn" data-act="go" data-tab="dat">Excel-Liste importieren</button><br><br><button class="btn" data-act="sample">Beispieldaten zum Ausprobieren laden</button></div>`;
   const wd = weekday(ui.attDate);
-  if (!ui.attCourse || !course(ui.attCourse)) ui.attCourse = (cs.find(c => +c.day === wd) || cs[0]).id;
+  if (!ui.attCourse || !course(ui.attCourse)) ui.attCourse = (cs.find(x => onDay(x, wd)) || cs[0]).id;
   const c = course(ui.attCourse);
-  const ordered = [...cs.filter(x => +x.day === wd), ...cs.filter(x => +x.day !== wd)];
+  const dayCs = cs.filter(x => onDay(x, wd)), otherCs = cs.filter(x => !onDay(x, wd));
+  const chip = (x, cls) => `<button class="chip ${cls} ${x.id === c.id ? 'on' : ''}" data-act="pickCourse" data-id="${x.id}">${esc(x.name)}<small>${esc(courseSub(x))}</small></button>`;
+  const long = new Date(ui.attDate + 'T12:00').toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   let h = `<h2>Anwesenheit</h2>
-  <div class="bar">
-    <button class="btn" data-act="dateStep" data-n="-1" aria-label="früher">‹</button>
-    <input type="date" id="attDate" value="${ui.attDate}">
-    <button class="btn" data-act="dateStep" data-n="1" aria-label="später">›</button>
-    <button class="btn" data-act="dateToday">Heute</button>
-    <span class="muted">${DAYS[wd]}</span>
+  <div class="bar datebar">
+    <button class="btn" data-act="dateStep" data-n="-1" aria-label="einen Tag zurück">‹</button>
+    <input type="date" id="attDate" value="${ui.attDate}" aria-label="Datum">
+    <button class="btn" data-act="dateStep" data-n="1" aria-label="einen Tag vor">›</button>
+    ${ui.attDate === today() ? '<span class="tag ok">heute</span>' : '<button class="btn" data-act="dateToday">Heute</button>'}
+    <b class="dlong">${long}</b>
   </div>
-  <div class="chips">${ordered.map(x => `<button class="chip ${x.id === c.id ? 'on' : ''} ${+x.day === wd ? 'today' : ''}" data-act="pickCourse" data-id="${x.id}">${esc(x.name)}<small>${esc(courseSub(x))}</small></button>`).join('')}</div>`;
+  <div class="daylbl">Kurse am ${DAYS[wd]}</div>
+  ${dayCs.length ? `<div class="chips">${dayCs.map(x => chip(x, 'today')).join('')}</div>` : `<p class="muted" style="margin:0 0 12px">Am ${DAYS[wd]} finden keine regelmäßigen Kurse statt.</p>`}
+  ${otherCs.length ? `<div class="chips other"><span class="daylbl" style="margin:0;align-self:center">Andere Tage</span>${otherCs.map(x => chip(x, '')).join('')}</div>` : ''}`;
 
   const s = findSession(c.id, ui.attDate);
   const att = s ? s.att : {};
@@ -407,10 +413,12 @@ function viewAtt() {
   <p class="muted" style="margin-top:16px">Antippen: anwesend ✓ → entschuldigt E → leer. Wird sofort gespeichert. <b>Lange drücken:</b> Notiz lesen und bearbeiten.</p>`;
   return h;
 }
-function stepDate(n) {
-  const c = course(ui.attCourse);
-  const step = c && c.day !== '' && c.day != null ? 7 : 1;
-  ui.attDate = addDays(ui.attDate, n * step);
+// Pfeile springen einen Tag; findet der gewählte Kurs an dem Tag nicht statt, wird der erste Kurs des Tages gewählt
+function stepDate(n) { setAttDate(addDays(ui.attDate, n)); }
+function setAttDate(d) {
+  ui.attDate = d;
+  const c = course(ui.attCourse), wd = weekday(d);
+  if (!c || (c.day !== '' && c.day != null && !onDay(c, wd))) { const f = activeCourses().find(x => onDay(x, wd)); if (f) ui.attCourse = f.id; }
 }
 function getSession(create) {
   let s = findSession(ui.attCourse, ui.attDate);
@@ -1210,7 +1218,7 @@ document.addEventListener('click', async e => {
     case 'sample': loadSample(); break;
     case 'pickCourse': ui.attCourse = id; render(); break;
     case 'dateStep': stepDate(+b.dataset.n); render(); break;
-    case 'dateToday': ui.attDate = today(); render(); break;
+    case 'dateToday': setAttDate(today()); render(); break;
     case 'tick': if (pressedLong) { pressedLong = false; break; } tick(id); break;
     case 'allPresent': { const s = getSession(true); roster(ui.attCourse, ui.attDate).forEach(m => { if (!s.att[m.id]) s.att[m.id] = 'a'; }); save(); render(); break; }
     case 'delSession': if (await ask('Erfassung für diesen Termin löschen (z. B. weil er ausgefallen ist)?', { ok: 'Termin löschen', danger: true })) { db.sessions = db.sessions.filter(s => s !== findSession(ui.attCourse, ui.attDate)); save(); render(); } break;
@@ -1292,7 +1300,7 @@ function guestDialog() {
 }
 document.addEventListener('change', e => {
   const t = e.target;
-  if (t.id === 'attDate' && t.value) { ui.attDate = t.value; render(); }
+  if (t.id === 'attDate' && t.value) { setAttDate(t.value); render(); }
   if (t.id === 'memShow') { ui.memShow = t.value; render(); }
   if (t.id === 'memCourse') { ui.memCourse = t.value; render(); }
   if (t.id === 'waitCourse') { ui.waitCourse = t.value; render(); }
