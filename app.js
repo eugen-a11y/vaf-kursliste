@@ -318,7 +318,11 @@ async function capacityCheck(c, d) {
 }
 // Findet der Kurs an diesem Wochentag statt? (Kurse ohne festen Tag nie)
 const onDay = (c, wd) => c.day !== '' && c.day != null && +c.day === wd;
-const activeCourses = () => db.courses.filter(c => !c.archived).sort((a, b) => ((a.day ?? 9) - (b.day ?? 9)) || (a.time || '').localeCompare(b.time || '') || a.name.localeCompare(b.name, 'de'));
+// Sortierung: Gruppe (Kurse ohne Gruppe zuletzt), dann Name mit Zahlen in richtiger Reihenfolge, dann Tag/Uhrzeit
+const dayNum = c => c.day === '' || c.day == null ? 9 : (+c.day + 6) % 7; // Montag zuerst
+const courseSort = (a, b) => (!a.group - !b.group) || (a.group || '').localeCompare(b.group || '', 'de', { numeric: true, sensitivity: 'base' })
+  || a.name.localeCompare(b.name, 'de', { numeric: true, sensitivity: 'base' }) || dayNum(a) - dayNum(b) || (a.time || '').localeCompare(b.time || '');
+const activeCourses = () => db.courses.filter(c => !c.archived).sort(courseSort);
 
 function enrolledIds(courseId, d) {
   return new Set(db.enrollments.filter(e => e.courseId === courseId && enrActive(e, d)).map(e => e.memberId));
@@ -628,19 +632,27 @@ function viewCrs() {
   let h = `<h2>Kurse</h2><div class="bar"><span class="grow"></span><button class="btn pri" data-act="crsNew">+ Kurs</button></div>`;
   if (!cs.length) return h + `<div class="empty">Noch keine Kurse.</div>`;
   h += `<div class="tw"><table><thead><tr><th>Kurs</th><th>Tag / Zeit</th><th>Alter</th><th>Trainer/in</th><th class="n">Belegt</th><th class="n">Warteliste</th><th></th></tr></thead><tbody>`;
-  for (const c of cs) h += `<tr><td><b>${esc(c.name)}</b>${c.archived ? ' <span class="tag">archiviert</span>' : ''}</td><td>${c.day !== '' && c.day != null ? DAYS[c.day] : '–'} ${esc(c.time || '')}</td><td>${esc(ageRange(c))}</td><td>${esc(c.trainer || '')}</td><td class="n">${(() => {
+  const grouped = cs.some(x => x.group);
+  let lastGroup = null;
+  for (const c of cs) {
+    const g = c.archived ? 'Archiviert' : (c.group || 'Ohne Gruppe');
+    if (grouped && g !== lastGroup) { h += `<tr><td colspan="7" class="grp">${esc(g)}</td></tr>`; lastGroup = g; }
+    h += `<tr><td><b>${esc(c.name)}</b>${c.archived ? ' <span class="tag">archiviert</span>' : ''}</td><td>${c.day !== '' && c.day != null ? DAYS[c.day] : '–'} ${esc(c.time || '')}</td><td>${esc(ageRange(c))}</td><td>${esc(c.trainer || '')}</td><td class="n">${(() => {
       const r = roster(c.id, d), old = r.filter(m => tooOld(m, c)).length, young = r.filter(m => tooYoung(m, c)).length;
       const f = freeAt(c, d);
       return `${r.length}${hasPlaces(c) ? ` von ${c.places}` : ''}${f != null ? `<br><span class="tag ${f > 0 ? 'ok' : 'bad'}">${f > 0 ? f + ' frei' : f < 0 ? -f + ' zu viel' : 'voll'}</span>` : ''}${old ? `<br><span class="tag bad">${old} über Altersgrenze</span>` : ''}${young ? `<br><span class="tag warn">${young} unter Mindestalter</span>` : ''}`;
     })()}</td><td class="n">${waiting(c.id).length ? `<button class="btn sm" data-act="waitOf" data-id="${c.id}">${waiting(c.id).length} warten</button>` : '–'}</td>
     <td><button class="btn sm" data-act="crsEdit" data-id="${c.id}">Bearbeiten</button></td></tr>`;
+  }
   return h + `</tbody></table></div>`;
 }
 function crsDialog(id) {
   const c = id ? course(id) : { name: '', day: '', time: '', trainer: '', archived: false };
   const used = id && (db.enrollments.some(e => e.courseId === id) || db.sessions.some(s => s.courseId === id));
   openDialog(`<h2>${id ? 'Kurs bearbeiten' : 'Neuer Kurs'}</h2>
-    <label class="f">Name<input name="name" value="${esc(c.name)}" required></label>
+    <div class="row"><label class="f">Name<input name="name" value="${esc(c.name)}" required></label>
+    <label class="f">Gruppe (optional, zum Sortieren)<input name="group" list="crsGroups" value="${esc(c.group || '')}" placeholder="z. B. Mini KiSS"></label></div>
+    <datalist id="crsGroups">${[...new Set(db.courses.map(x => x.group).filter(Boolean))].sort().map(g => `<option value="${esc(g)}">`).join('')}</datalist>
     <div class="row"><label class="f">Wochentag<select name="day"><option value="">unregelmäßig</option>${[1, 2, 3, 4, 5, 6, 0].map(i => `<option value="${i}" ${String(c.day) === String(i) ? 'selected' : ''}>${DAYS[i]}</option>`).join('')}</select></label>
     <label class="f">Uhrzeit<input name="time" type="time" value="${esc(c.time)}"></label></div>
     <label class="f">Trainer/in<input name="trainer" value="${esc(c.trainer)}"></label>
@@ -652,7 +664,7 @@ function crsDialog(id) {
       <button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Speichern</button></div>`,
   (d, act) => {
     if (act === 'delete') { db.courses = db.courses.filter(x => x.id !== id); return; }
-    const f = { name: d.name.trim(), day: d.day === '' ? '' : +d.day, time: d.time, trainer: d.trainer.trim(), ageMin: d.ageMin === '' ? '' : +d.ageMin, ageMax: d.ageMax === '' ? '' : +d.ageMax, places: d.places === '' ? '' : +d.places, archived: !!d.archived };
+    const f = { name: d.name.trim(), group: d.group.trim(), day: d.day === '' ? '' : +d.day, time: d.time, trainer: d.trainer.trim(), ageMin: d.ageMin === '' ? '' : +d.ageMin, ageMax: d.ageMax === '' ? '' : +d.ageMax, places: d.places === '' ? '' : +d.places, archived: !!d.archived };
     if (id) Object.assign(c, f); else db.courses.push({ id: uid(), ...f });
     toast('Gespeichert');
   });
@@ -755,7 +767,7 @@ function setPreset(p) {
 }
 
 function computeReport(s, e, courseId) {
-  const cs = courseId ? [course(courseId)] : db.courses.filter(c => !c.archived || db.sessions.some(x => x.courseId === c.id && inRange(x.date, s, e)) || db.enrollments.some(x => x.courseId === c.id && x.from <= e && (!x.to || x.to >= s)));
+  const cs = courseId ? [course(courseId)] : db.courses.filter(c => !c.archived || db.sessions.some(x => x.courseId === c.id && inRange(x.date, s, e)) || db.enrollments.some(x => x.courseId === c.id && x.from <= e && (!x.to || x.to >= s))).sort(courseSort);
   const cids = new Set(cs.map(c => c.id));
   const inScope = m => !courseId || db.enrollments.some(x => x.memberId === m.id && x.courseId === courseId && x.from <= e && (!x.to || x.to >= s));
   const activeAt = d => db.members.filter(m => !m.guest && memberActive(m, d) && (!courseId || enrolledIds(courseId, d).has(m.id))).length;

@@ -40,6 +40,9 @@ Das Fenster muss offen bleiben, solange abgeglichen werden soll.
 - Im WLAN werden Daten und Zugangscode **unverschlüsselt** (http) übertragen. Im eigenen, per WPA2/WPA3 geschützten WLAN ist das vertretbar. In einem offenen Gäste-WLAN lieber Tailscale verwenden.
 - **Ohne Server** funktioniert die App weiter wie bisher, nur auf dem einen Gerät. Sicherung dann über **Daten → Sicherung herunterladen**.
 
+## Kurse sortieren
+Kurse haben ein optionales Feld **Gruppe** (z. B. „Mini KiSS“, „Erwachsene“). Sortiert wird überall nach Gruppe, dann nach Name. Zahlen im Namen werden richtig sortiert („MK 2“ vor „MK 10“). Gruppen stehen alphabetisch; für eine eigene Reihenfolge eine Zahl voranstellen („1 Kinder“, „2 Erwachsene“).
+
 ## Kündigungen
 Unter **Mitglieder → Kündigen** wählen: **gesamte Mitgliedschaft** (alle Kurse enden) oder **nur ein Kurs** (Person bleibt Mitglied und in den anderen Kursen). Beides mit Eingangsdatum, Ende und Grund, beides zurücknehmbar. Die Auswertung zählt beides getrennt und je Kurs. Ein dadurch frei werdender Platz löst die Wartelisten-Erinnerung aus.
 
