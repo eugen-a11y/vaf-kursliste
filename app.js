@@ -126,7 +126,9 @@ function applyIncoming(ch) {
 function api(path, body, cfg = sync) {
   const url = cfg.url.replace(/\/+$/, '') + path;
   const opt = { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.token }, body: JSON.stringify(body) };
-  if (location.protocol === 'https:' && url.startsWith('http:')) opt.targetAddressSpace = 'local'; // Chrome: Zugriff aufs lokale Netz
+  // Chrome: Eine HTTPS-Seite darf http-Adressen im lokalen Netz nur mit diesem Hinweis ansprechen.
+  // „localhost“ (dieser Rechner) ist davon ausgenommen und bekommt keinen Hinweis, sonst blockiert Chrome.
+  if (location.protocol === 'https:' && url.startsWith('http:') && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(url)) opt.targetAddressSpace = 'local';
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 20000); opt.signal = ctl.signal;
   return fetch(url, opt).finally(() => clearTimeout(t)).then(async res => {
     if (res.status === 401) throw new Error('Zugangscode falsch');
@@ -399,7 +401,7 @@ function viewAtt() {
       <span class="pbody"><span class="nm">${esc(fullName(m))}</span><br><span class="sub">${[
         ageNote(m, c, ui.attDate),
         guest ? 'Gast' : v === 'e' ? 'entschuldigt' : v === 'a' ? 'anwesend' : '',
-        m.left ? 'gekündigt zum ' + fmt(m.left) : ''].filter(Boolean).join(' · ') || '&nbsp;'}</span>${m.note ? `<span class="pnote"><span>${esc(m.note)}</span></span>` : ''}</span></button>`;
+        m.left ? 'gekündigt zum ' + fmt(m.left) : (() => { const e = db.enrollments.find(x => x.memberId === m.id && x.courseId === c.id && x.cancelledOn && enrActive(x, ui.attDate)); return e ? 'Kurs gekündigt zum ' + fmt(e.to) : ''; })()].filter(Boolean).join(' · ') || '&nbsp;'}</span>${m.note ? `<span class="pnote"><span>${esc(m.note)}</span></span>` : ''}</span></button>`;
   };
   h += `<div class="grid">${list.map(m => card(m, false)).join('')}${extra.map(m => card(m, true)).join('')}</div>
   <p class="muted" style="margin-top:16px">Antippen: anwesend ✓ → entschuldigt E → leer. Wird sofort gespeichert. <b>Lange drücken:</b> Notiz lesen und bearbeiten.</p>`;
@@ -444,7 +446,7 @@ function viewMem() {
   if (!ms.length) return h + `<div class="empty">Keine Einträge.</div>`;
   h += `<div class="tw"><table><thead><tr><th>Name</th><th>Alter</th><th>Kurs(e)</th><th>Eintritt</th><th>Status</th><th class="noprint"></th></tr></thead><tbody>`;
   for (const m of ms) {
-    const cs = currentEnrollments(m, d).map(e => { const c = course(e.courseId); const k = ageTagCls(m, c); return `<span class="tag ${k}" ${k ? `title="${k === 'bad' ? 'über der Altersgrenze' : 'unter dem Mindestalter'} des Kurses"` : ''}>${esc(courseLabel(c))}</span>`; }).join('') || '<span class="muted">–</span>';
+    const cs = currentEnrollments(m, d).map(e => { const c = course(e.courseId); const k = e.cancelledOn ? 'warn' : ageTagCls(m, c); return `<span class="tag ${k}" ${e.cancelledOn ? `title="Kurs gekündigt zum ${fmt(e.to)}"` : k ? `title="${k === 'bad' ? 'über der Altersgrenze' : 'unter dem Mindestalter'} des Kurses"` : ''}>${esc(courseLabel(c))}${e.cancelledOn ? ' – gekündigt zum ' + fmt(e.to) : ''}</span>`; }).join('') || '<span class="muted">–</span>';
     const st = status(m, d);
     h += `<tr><td><b>${esc(fullName(m))}</b>${m.phone ? `<br><span class="muted">${esc(m.phone)}</span>` : ''}</td><td>${m.birthDate ? `${age(m.birthDate)} J.<br><span class="muted">${fmt(m.birthDate)}</span>` : ''}</td><td>${cs}</td><td>${fmt(m.joined)}</td><td>${st.html}</td>
       <td class="noprint" style="white-space:nowrap">
@@ -561,29 +563,54 @@ function moveDialog(id) {
 }
 
 function cancelDialog(id) {
-  const m = member(id);
+  const m = member(id), t = today();
+  const cur = db.enrollments.filter(e => e.memberId === id && (!e.to || e.to >= t) && !e.cancelledOn && course(e.courseId));
+  const pend = db.enrollments.filter(e => e.memberId === id && e.cancelledOn && e.to && e.to >= t);
+  const reasons = ['', 'Umzug', 'Zeitmangel', 'Gesundheit', 'Kosten', 'Unzufrieden', 'Wechsel in anderen Verein', 'Kurs passt nicht mehr (Alter, Zeit)', 'Sonstiges'];
   openDialog(`<h2>Kündigung – ${esc(fullName(m))}</h2>
-    <div class="row"><label class="f">Kündigung eingegangen am<input type="date" name="cancelledOn" value="${m.cancelledOn || today()}" required></label>
-    <label class="f">Austritt zum<input type="date" name="left" value="${m.left || monthEnd(today())}" required></label></div>
-    <label class="f">Grund (optional)<select name="cancelReason">${['', 'Umzug', 'Zeitmangel', 'Gesundheit', 'Kosten', 'Unzufrieden', 'Wechsel in anderen Verein', 'Sonstiges'].map(r => `<option ${r === (m.cancelReason || '') ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
-    <p class="muted" style="margin:0">Bis zum Austrittsdatum bleibt die Person auf der Anwesenheitsliste.</p>
+    ${pend.length ? `<div class="card" style="margin:0;padding:10px 12px"><b>Bereits gekündigte Kurse</b>${pend.map(e => `<div class="bar" style="margin:6px 0 0"><span class="grow">${esc(courseLabel(course(e.courseId)))} zum ${fmt(e.to)} <span class="muted">(eingegangen ${fmt(e.cancelledOn)}${e.cancelReason ? ', ' + esc(e.cancelReason) : ''})</span></span><button class="btn sm" value="undoE:${e.id}" formnovalidate>Zurücknehmen</button></div>`).join('')}</div>` : ''}
+    ${m.left ? '<p style="margin:0"><b>Die gesamte Mitgliedschaft ist gekündigt.</b></p>' : `<label class="f">Was wird gekündigt?<select name="scope" id="cScope">
+      <option value="all">Gesamte Mitgliedschaft (alle Kurse)</option>
+      ${cur.map(e => `<option value="${e.id}">Nur den Kurs „${esc(courseLabel(course(e.courseId)))}“ – bleibt Mitglied</option>`).join('')}</select></label>`}
+    <div class="row"><label class="f">Kündigung eingegangen am<input type="date" name="cancelledOn" value="${m.cancelledOn || t}" required></label>
+    <label class="f"><span id="cToLbl">Austritt zum</span><input type="date" name="left" value="${m.left || monthEnd(t)}" required></label></div>
+    <label class="f">Grund (optional)<select name="cancelReason">${reasons.map(r => `<option ${r === (m.cancelReason || '') ? 'selected' : ''}>${r}</option>`).join('')}</select></label>
+    <p class="muted" style="margin:0" id="cHint"></p>
     <div class="acts">${m.left ? '<button class="btn bad" value="undo" formnovalidate>Kündigung zurücknehmen</button><span class="grow"></span>' : ''}
       <button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Speichern</button></div>`,
   async (d, act) => {
+    if (act.startsWith('undoE:')) {
+      const e = db.enrollments.find(x => x.id === act.slice(6));
+      e.to = m.left || null; delete e.cancelledOn; delete e.cancelReason;
+      toast('Kurs-Kündigung zurückgenommen'); return;
+    }
     if (act === 'undo') {
-      db.enrollments.filter(e => e.memberId === id && e.to === m.left).forEach(e => { e.to = null; });
+      db.enrollments.filter(e => e.memberId === id && e.to === m.left && !e.cancelledOn).forEach(e => { e.to = null; });
       m.left = null; m.cancelledOn = null; m.cancelReason = '';
       toast('Kündigung zurückgenommen'); return;
     }
-    if (d.left < d.cancelledOn && !(await ask('Austritt liegt vor dem Eingang der Kündigung. Trotzdem speichern?', { ok: 'Speichern' }))) return false;
+    if (d.left < d.cancelledOn && !(await ask('Das Ende liegt vor dem Eingang der Kündigung. Trotzdem speichern?', { ok: 'Speichern' }))) return false;
+    if (d.scope && d.scope !== 'all') {
+      const e = db.enrollments.find(x => x.id === d.scope);
+      if (d.left < e.from) { say(`Der Kurs beginnt erst am ${fmt(e.from)}. Zum Entfernen „Kurswechsel → Aus Kurs austragen“ verwenden.`); return false; }
+      Object.assign(e, { to: d.left, cancelledOn: d.cancelledOn, cancelReason: d.cancelReason });
+      toast(`Kurs „${courseLabel(course(e.courseId))}“ gekündigt`); return;
+    }
     const old = m.left;
-    db.enrollments.filter(e => e.memberId === id && (!e.to || e.to > d.left || (old && e.to === old))).forEach(e => { e.to = d.left; });
+    db.enrollments.filter(e => e.memberId === id && (!e.to || e.to > d.left || (old && e.to === old && !e.cancelledOn))).forEach(e => { e.to = d.left; });
     db.enrollments = db.enrollments.filter(e => !(e.memberId === id && e.from > d.left));
     Object.assign(m, { left: d.left, cancelledOn: d.cancelledOn, cancelReason: d.cancelReason });
     const open = db.waitlist.filter(w => w.memberId === id && w.status === 'wartet');
     open.forEach(w => Object.assign(w, { status: 'abgesagt', doneOn: d.cancelledOn, note: [w.note, 'Austritt'].filter(Boolean).join(' · ') }));
     toast('Kündigung gespeichert' + (open.length ? ` – ${open.length} Wartelisten-Eintrag${open.length > 1 ? 'e' : ''} beendet` : ''));
   });
+  const sc = $('#cScope');
+  const hint = () => {
+    const course1 = sc && sc.value !== 'all';
+    $('#cToLbl').textContent = course1 ? 'Letzter Kurstag' : 'Austritt zum';
+    $('#cHint').textContent = course1 ? 'Nur dieser Kurs endet. Die Person bleibt Mitglied und in ihren anderen Kursen.' : 'Bis zum Austrittsdatum bleibt die Person auf den Anwesenheitslisten.';
+  };
+  if (sc) sc.onchange = hint; hint();
 }
 
 // ---------- Kurse ----------
@@ -726,6 +753,11 @@ function computeReport(s, e, courseId) {
   const activeAt = d => db.members.filter(m => !m.guest && memberActive(m, d) && (!courseId || enrolledIds(courseId, d).has(m.id))).length;
   const joins = db.members.filter(m => !m.guest && inRange(m.joined, s, e) && inScope(m)).sort((a, b) => a.joined.localeCompare(b.joined));
   const cancels = db.members.filter(m => inRange(m.cancelledOn, s, e) && inScope(m)).sort((a, b) => a.cancelledOn.localeCompare(b.cancelledOn));
+  const courseCancels = db.enrollments.filter(x => x.cancelledOn && inRange(x.cancelledOn, s, e) && (!courseId || x.courseId === courseId) && member(x.memberId))
+    .map(x => ({ m: member(x.memberId), e: x, c: course(x.courseId) })).sort((a, b) => a.e.cancelledOn.localeCompare(b.e.cancelledOn));
+  // Alle Kündigungen in einer Liste: gesamte Mitgliedschaft und einzelne Kurse
+  const allCancels = [...cancels.map(m => ({ m, what: 'gesamte Mitgliedschaft', on: m.cancelledOn, to: m.left, why: m.cancelReason || '' })),
+    ...courseCancels.map(x => ({ m: x.m, what: 'Kurs ' + courseLabel(x.c), on: x.e.cancelledOn, to: x.e.to, why: x.e.cancelReason || '' }))].sort((a, b) => a.on.localeCompare(b.on));
   const leaves = db.members.filter(m => inRange(m.left, s, e) && inScope(m));
   const trials = db.members.filter(m => inRange(m.trialOn, s, e) && (!courseId || db.sessions.some(x => x.courseId === courseId && x.att[m.id])));
   const moves = db.enrollments.filter(x => x.reason === 'wechsel' && inRange(x.from, s, e)).map(x => {
@@ -743,8 +775,10 @@ function computeReport(s, e, courseId) {
       expected += db.members.filter(m => ids.has(m.id) && memberActive(m, x.date)).length;
     }
     const enrIn = db.enrollments.filter(x => x.courseId === c.id && inRange(x.from, s, e)).length;
+    const kc = db.enrollments.filter(x => x.courseId === c.id && x.cancelledOn && inRange(x.cancelledOn, s, e)).length
+      + cancels.filter(m => db.enrollments.some(x => x.memberId === m.id && x.courseId === c.id && x.to === m.left && !x.cancelledOn)).length;
     const enrOut = db.enrollments.filter(x => x.courseId === c.id && inRange(x.to, s, e)).length;
-    return { c, n: ss.length, present, expected, avg: ss.length ? present / ss.length : 0, start: roster(c.id, s).length, end: roster(c.id, e).length, enrIn, enrOut };
+    return { c, n: ss.length, present, expected, avg: ss.length ? present / ss.length : 0, start: roster(c.id, s).length, end: roster(c.id, e).length, enrIn, enrOut, kc };
   });
 
   const rows = [];
@@ -771,13 +805,13 @@ function computeReport(s, e, courseId) {
     for (let d = s.slice(0, 8) + '01'; d <= e; d = addDays(monthEnd(d), 1)) {
       const ym = d.slice(0, 7);
       months.push({ ym, label: MONTHS[+ym.slice(5) - 1] + ' ' + ym.slice(0, 4), cells: cs.map(c => { const ss = sess.filter(x => x.courseId === c.id && x.date.startsWith(ym)); const p = ss.reduce((t, x) => t + Object.values(x.att).filter(v => v === 'a').length, 0); return { n: ss.length, avg: ss.length ? p / ss.length : 0 }; }),
-        joins: joins.filter(m => m.joined.startsWith(ym)).length, cancels: cancels.filter(m => m.cancelledOn.startsWith(ym)).length });
+        joins: joins.filter(m => m.joined.startsWith(ym)).length, cancels: allCancels.filter(x => x.on.startsWith(ym)).length });
     }
   }
   const inCourse = x => !courseId || x.courseId === courseId;
   const waitNow = db.waitlist.filter(x => x.status === 'wartet' && inCourse(x)).length;
   const fromWait = db.waitlist.filter(x => x.status === 'aufgenommen' && inRange(x.doneOn, s, e) && inCourse(x));
-  return { cs, waitNow, fromWait, start: activeAt(s), end: activeAt(e), trials, joins, cancels, leaves, moves, perCourse, rows, months };
+  return { cs, courseCancels, allCancels, waitNow, fromWait, start: activeAt(s), end: activeAt(e), trials, joins, cancels, leaves, moves, perCourse, rows, months };
 }
 
 let lastReport = null;
@@ -793,7 +827,8 @@ function viewRep() {
     <div class="tile"><b>${r.start}</b><span>Teilnehmer am ${fmt(ui.repFrom)}</span></div>
     <div class="tile"><b>${r.end}</b><span>Teilnehmer am ${fmt(ui.repTo)}</span></div>
     <div class="tile"><b>${r.joins.length}</b><span>Neuzugänge</span></div>
-    <div class="tile"><b>${r.cancels.length}</b><span>Kündigungen eingegangen</span></div>
+    <div class="tile"><b>${r.cancels.length}</b><span>Kündigungen der Mitgliedschaft</span></div>
+    <div class="tile"><b>${r.courseCancels.length}</b><span>Kündigungen einzelner Kurse</span></div>
     <div class="tile"><b>${r.leaves.length}</b><span>Austritte</span></div>
     <div class="tile"><b>${r.moves.length}</b><span>Kurswechsel</span></div>
     <div class="tile"><b>${r.trials.length}</b><span>Probetrainings, davon ${r.trials.filter(m => !m.guest).length} angemeldet</span></div>
@@ -801,15 +836,15 @@ function viewRep() {
     <div class="tile"><b>${r.waitNow}</b><span>warten aktuell</span></div>
   </div>
   <h3>Kurse <button class="btn sm noprint" data-act="csv" data-t="courses">CSV</button></h3>
-  <div class="tw"><table><thead><tr><th>Kurs</th><th class="n">Teiln. Beginn</th><th class="n">Teiln. Ende</th><th class="n">Zugänge</th><th class="n">Abgänge</th><th class="n">Termine</th><th class="n">Ø anwesend</th><th class="n">Quote</th></tr></thead><tbody>
-  ${r.perCourse.map(p => `<tr><td>${esc(p.c.name)}</td><td class="n">${p.start}</td><td class="n">${p.end}</td><td class="n">${p.enrIn}</td><td class="n">${p.enrOut}</td><td class="n">${p.n}</td><td class="n">${p.n ? num1(p.avg) : '–'}</td><td class="n">${pct(p.present, p.expected)}</td></tr>`).join('')}
+  <div class="tw"><table><thead><tr><th>Kurs</th><th class="n">Teiln. Beginn</th><th class="n">Teiln. Ende</th><th class="n">Zugänge</th><th class="n">Abgänge</th><th class="n">Kündigungen</th><th class="n">Termine</th><th class="n">Ø anwesend</th><th class="n">Quote</th></tr></thead><tbody>
+  ${r.perCourse.map(p => `<tr><td>${esc(p.c.name)}</td><td class="n">${p.start}</td><td class="n">${p.end}</td><td class="n">${p.enrIn}</td><td class="n">${p.enrOut}</td><td class="n">${p.kc}</td><td class="n">${p.n}</td><td class="n">${p.n ? num1(p.avg) : '–'}</td><td class="n">${pct(p.present, p.expected)}</td></tr>`).join('')}
   </tbody></table></div>`;
   if (r.months.length) h += `<h3>Monatsverlauf (Ø Anwesende je Termin) <button class="btn sm noprint" data-act="csv" data-t="months">CSV</button></h3>
   <div class="tw"><table><thead><tr><th>Monat</th>${r.cs.map(c => `<th class="n">${esc(c.name)}</th>`).join('')}<th class="n">Zugänge</th><th class="n">Kündigungen</th></tr></thead><tbody>
   ${r.months.map(m => `<tr><td>${m.label}</td>${m.cells.map(x => `<td class="n">${x.n ? num1(x.avg) + ` <span class="muted">(${x.n})</span>` : '–'}</td>`).join('')}<td class="n">${m.joins}</td><td class="n">${m.cancels}</td></tr>`).join('')}
   </tbody></table></div>`;
   h += `<h3>Neuzugänge (${r.joins.length})</h3>${r.joins.length ? `<div class="tw"><table><thead><tr><th>Name</th><th>Eintritt</th><th>Kurs</th></tr></thead><tbody>${r.joins.map(m => `<tr><td>${esc(fullName(m))}</td><td>${fmt(m.joined)}</td><td>${db.enrollments.filter(e => e.memberId === m.id && e.reason === 'neu').map(e => esc(courseLabel(course(e.courseId)))).join(', ')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Keine.</p>'}
-  <h3>Kündigungen (${r.cancels.length}) <button class="btn sm noprint" data-act="csv" data-t="cancels">CSV</button></h3>${r.cancels.length ? `<div class="tw"><table><thead><tr><th>Name</th><th>Eingegangen</th><th>Austritt zum</th><th>Grund</th></tr></thead><tbody>${r.cancels.map(m => `<tr><td>${esc(fullName(m))}</td><td>${fmt(m.cancelledOn)}</td><td>${fmt(m.left)}</td><td>${esc(m.cancelReason || '')}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Keine.</p>'}
+  <h3>Kündigungen (${r.allCancels.length}) <button class="btn sm noprint" data-act="csv" data-t="cancels">CSV</button></h3>${r.allCancels.length ? `<div class="tw"><table><thead><tr><th>Name</th><th>Was</th><th>Eingegangen</th><th>Zum</th><th>Grund</th></tr></thead><tbody>${r.allCancels.map(x => `<tr><td>${esc(fullName(x.m))}</td><td>${esc(x.what)}</td><td>${fmt(x.on)}</td><td>${fmt(x.to)}</td><td>${esc(x.why)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Keine.</p>'}
   <h3>Kurswechsel (${r.moves.length})</h3>${r.moves.length ? `<div class="tw"><table><thead><tr><th>Name</th><th>Ab</th><th>Von</th><th>Nach</th></tr></thead><tbody>${r.moves.map(x => `<tr><td>${esc(fullName(x.m))}</td><td>${fmt(x.date)}</td><td>${esc(x.from ? x.from.name : '–')}</td><td>${esc(courseLabel(x.to))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Keine.</p>'}
   <h3>Teilnahme je Person <button class="btn sm noprint" data-act="csv" data-t="people">CSV</button></h3>
   ${r.rows.length ? `<div class="tw"><table><thead><tr><th>Name</th><th>Kurs</th><th class="n">Termine</th><th class="n">anwesend</th><th class="n">entschuldigt</th><th class="n">gefehlt</th><th class="n">Quote</th></tr></thead><tbody>
@@ -829,9 +864,9 @@ function download(name, content, type) {
 function reportCsv(t) {
   const r = lastReport, tag = `${ui.repFrom}_${ui.repTo}`;
   const n1 = x => String(Math.round(x * 10) / 10).replace('.', ',');
-  if (t === 'courses') download(`kurse_${tag}.csv`, toCsv([['Kurs', 'Teilnehmer Beginn', 'Teilnehmer Ende', 'Zugänge', 'Abgänge', 'Termine', 'Ø anwesend', 'Quote %'], ...r.perCourse.map(p => [p.c.name, p.start, p.end, p.enrIn, p.enrOut, p.n, n1(p.avg), p.expected ? Math.round(100 * p.present / p.expected) : ''])]), 'text/csv');
+  if (t === 'courses') download(`kurse_${tag}.csv`, toCsv([['Kurs', 'Teilnehmer Beginn', 'Teilnehmer Ende', 'Zugänge', 'Abgänge', 'Kündigungen', 'Termine', 'Ø anwesend', 'Quote %'], ...r.perCourse.map(p => [p.c.name, p.start, p.end, p.enrIn, p.enrOut, p.kc, p.n, n1(p.avg), p.expected ? Math.round(100 * p.present / p.expected) : ''])]), 'text/csv');
   if (t === 'people') download(`teilnahme_${tag}.csv`, toCsv([['Nachname', 'Vorname', 'Kurs', 'Termine', 'anwesend', 'entschuldigt', 'gefehlt', 'Quote %'], ...r.rows.map(x => [x.m.lastName, x.m.firstName, x.c.name, x.exp, x.a, x.ex, x.f, Math.round(100 * x.a / x.exp)])]), 'text/csv');
-  if (t === 'cancels') download(`kuendigungen_${tag}.csv`, toCsv([['Nachname', 'Vorname', 'Eingegangen', 'Austritt zum', 'Grund'], ...r.cancels.map(m => [m.lastName, m.firstName, fmt(m.cancelledOn), fmt(m.left), m.cancelReason || ''])]), 'text/csv');
+  if (t === 'cancels') download(`kuendigungen_${tag}.csv`, toCsv([['Nachname', 'Vorname', 'Was', 'Eingegangen', 'Zum', 'Grund'], ...r.allCancels.map(x => [x.m.lastName, x.m.firstName, x.what, fmt(x.on), fmt(x.to), x.why])]), 'text/csv');
   if (t === 'months') download(`monate_${tag}.csv`, toCsv([['Monat', ...r.cs.map(c => c.name + ' Ø'), ...r.cs.map(c => c.name + ' Termine'), 'Zugänge', 'Kündigungen'], ...r.months.map(m => [m.label, ...m.cells.map(x => x.n ? n1(x.avg) : ''), ...m.cells.map(x => x.n), m.joins, m.cancels])]), 'text/csv');
 }
 
@@ -1114,6 +1149,12 @@ function sampleData() {
     d0.enrollments.filter(e => e.memberId === m.id && (!e.to || e.to > m.left)).forEach(e => { e.to = m.left; });
     d0.enrollments = d0.enrollments.filter(e => !(e.memberId === m.id && e.from > m.left));
   }
+  // Kurs-Kündigungen: Person bleibt Mitglied, verlässt aber einen Kurs
+  for (const m of d0.members.filter(m => !m.left && d0.enrollments.filter(e => e.memberId === m.id && !e.to).length > 1).slice(0, 2)) {
+    const e = d0.enrollments.find(x => x.memberId === m.id && !x.to);
+    const on = randDate('2026-06-01', addDays(end, -20));
+    Object.assign(e, { cancelledOn: on, to: monthEnd(addDays(on, 28)), cancelReason: pick(['Zeitmangel', 'Kurs passt nicht mehr (Alter, Zeit)']) });
+  }
   // Termine mit Anwesenheit (Ferien: Ostern, Sommer, Weihnachten fallen aus)
   const off = d => (d >= '2026-03-30' && d <= '2026-04-10') || (d >= '2026-07-20' && d <= '2026-08-28') || d >= '2026-12-21' || d <= '2026-01-04';
   for (const c of C) {
@@ -1286,12 +1327,14 @@ try {
 ui.attDate = today(); ui.attCourse = null;
 render(); syncStatus();
 (async () => {
-  const m = location.hash.match(/^#sync=([A-Za-z0-9-]+)/);
+  // Vom Server beim Start übergeben: #sync=CODE (gleiche Adresse) oder #sync=CODE&url=http://localhost:8765
+  const hp = new URLSearchParams(location.hash.slice(1));
+  const m = hp.get('sync') ? [null, hp.get('sync'), hp.get('url')] : null;
   if (m) history.replaceState(null, '', location.pathname);
   if (location.protocol.startsWith('http')) {
     try { const r = await fetch('api/ping', { cache: 'no-store' }); serverHere = r.ok && (await r.json()).app === 'kursliste'; } catch (e) { serverHere = false; }
   }
-  if (m && serverHere && !sync.on) await connect(location.origin, m[1]);
+  if (m && !sync.on && (m[2] || serverHere)) await connect(m[2] || location.origin, m[1]);
   else if (ui.tab === 'dat') render();
   await doSync();
   if (!document.querySelector('dialog[open]')) remindIfDue();

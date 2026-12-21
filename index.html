@@ -56,7 +56,9 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--pri)}
 .p .nm{font-weight:600}
 .p .sub{font-size:13px;color:var(--mut)}
 .p{-webkit-touch-callout:none}
-.p.hasnote{align-items:flex-start}
+/* Alle Kacheln gleich hoch (so hoch wie die größte), Inhalt einheitlich oben */
+.grid{grid-auto-rows:1fr}
+.grid>.p{height:100%;align-items:flex-start}
 .p .pbody{min-width:0}
 .p .pnote{display:block;margin-top:6px;padding:4px 8px;border-radius:6px;background:#fff4c2;border-left:3px solid #e0a800;color:#5c4300;font-size:13px;line-height:1.35}
 .p .pnote span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}

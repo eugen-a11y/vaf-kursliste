@@ -14,17 +14,17 @@ Web-App für Teilnehmerlisten im Verein: Anwesenheit am Tablet abhaken, Mitglied
 ## Einrichtung am Rechner (Windows, einmalig)
 1. **Python installieren:** https://www.python.org/downloads/. Im Installer unten **„Add python.exe to PATH“** anhaken.
 2. **Programm herunterladen:** Auf GitHub **Code → Download ZIP**, entpacken, z. B. nach `C:\Kursliste`.
-3. **`server\start.bat` doppelklicken.** Ein Fenster zeigt:
+3. **`server\start.bat` doppelklicken.** Der Browser öffnet die App von GitHub Pages und verbindet sie automatisch mit dem Server (Chrome fragt evtl. einmal, ob die Seite auf **Apps und Dienste auf diesem Gerät** zugreifen darf → **Zulassen**). Das Fenster zeigt:
    - die **Adresse fürs Tablet**, z. B. `http://192.168.178.20:8765`
    - den **Zugangscode**, z. B. `K7M2-Q9XP-4HDT`
-   Der Browser öffnet die App am Rechner und verbindet sich automatisch.
+   Am Rechner immer die App-Adresse https://eugen-a11y.github.io/vaf-kursliste/ verwenden. Dann kommen Updates automatisch, auch am Rechner. Nur ohne Internet die lokale Adresse `http://localhost:8765` öffnen (oder `start.bat --app-lokal`).
 4. Fragt die **Windows-Firewall**, ob der Zugriff erlaubt werden soll: **Private Netzwerke** erlauben.
 5. **Feste Adresse:** Im Router (z. B. FritzBox: Heimnetz → Netzwerk → Gerät → „Immer die gleiche IPv4-Adresse zuweisen“) dem Rechner eine feste Adresse geben. Sonst ändert sie sich irgendwann, und das Tablet findet den Rechner nicht mehr.
 6. **Automatisch starten:** `Win + R` → `shell:startup` → dort eine Verknüpfung zu `start.bat` anlegen.
 
 Das Fenster muss offen bleiben, solange abgeglichen werden soll.
 
-**Daten am Rechner:** `C:\Users\<Name>\Kursliste-Daten\` mit `kursliste.json` (aktueller Stand), `sicherungen\` (tägliche Kopien) und `zugang.json` (Zugangscode). Für ein Update einfach eine neue ZIP-Version herunterladen. Die Daten bleiben davon unberührt.
+**Daten am Rechner:** `C:\Users\<Name>\Kursliste-Daten\` mit `kursliste.json` (aktueller Stand), `sicherungen\` (tägliche Kopien) und `zugang.json` (Zugangscode). Ein neues ZIP ist nur nötig, wenn sich der **Server** ändert (steht dann im Änderungsverlauf). Die Daten bleiben davon unberührt. **Sicherungen regelmäßig auf ein anderes Laufwerk kopieren**, denn sie liegen auf demselben Rechner wie die Daten.
 
 ## Einrichtung am Tablet (einmalig)
 1. In **Chrome** die App-Adresse öffnen und **⋮ → Zum Startbildschirm hinzufügen**.
@@ -39,6 +39,12 @@ Das Fenster muss offen bleiben, solange abgeglichen werden soll.
 ## Hinweise
 - Im WLAN werden Daten und Zugangscode **unverschlüsselt** (http) übertragen. Im eigenen, per WPA2/WPA3 geschützten WLAN ist das vertretbar. In einem offenen Gäste-WLAN lieber Tailscale verwenden.
 - **Ohne Server** funktioniert die App weiter wie bisher, nur auf dem einen Gerät. Sicherung dann über **Daten → Sicherung herunterladen**.
+
+## Kündigungen
+Unter **Mitglieder → Kündigen** wählen: **gesamte Mitgliedschaft** (alle Kurse enden) oder **nur ein Kurs** (Person bleibt Mitglied und in den anderen Kursen). Beides mit Eingangsdatum, Ende und Grund, beides zurücknehmbar. Die Auswertung zählt beides getrennt und je Kurs. Ein dadurch frei werdender Platz löst die Wartelisten-Erinnerung aus.
+
+## Notizen
+Notizen zu Mitgliedern stehen gelb auf den Abhak-Kacheln. **Lange drücken** (am PC: Rechtsklick) öffnet die Notiz zum Bearbeiten oder Löschen. Achtung: Die Notizen sind für alle sichtbar, die auf das Tablet schauen.
 
 ## Plätze und Warteliste
 - Unter **Kurse → Bearbeiten** die Anzahl der **Plätze** eintragen. Die Kursübersicht zeigt dann „belegt 12 von 15“ und freie Plätze.

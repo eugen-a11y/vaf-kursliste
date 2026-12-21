@@ -33,6 +33,8 @@ COL_NAME = re.compile(r'^[a-z]{1,30}$')
 MAX_COLS = 40
 MAX_BODY = 50 * 1024 * 1024
 KEEP_BACKUPS = 60
+# Die App wird von GitHub Pages geladen (bekommt Updates automatisch); dieser Server liefert nur die Daten.
+APP_URL = 'https://eugen-a11y.github.io/vaf-kursliste/'
 
 STATIC = {
     '/': ('index.html', 'text/html; charset=utf-8'),
@@ -247,6 +249,7 @@ def main():
     ap.add_argument('--port', type=int, default=8765)
     ap.add_argument('--nur-lokal', action='store_true', help='nur von diesem Rechner aus erreichbar (z. B. hinter Tailscale)')
     ap.add_argument('--no-browser', action='store_true')
+    ap.add_argument('--app-lokal', action='store_true', help='App von diesem Rechner statt von GitHub Pages öffnen (z. B. ohne Internet)')
     args = ap.parse_args()
 
     store = Store(DATA_DIR)
@@ -256,7 +259,9 @@ def main():
     local = f'http://localhost:{args.port}'
     n = store.counts()
     print('Kursliste-Server läuft. Dieses Fenster offen lassen.\n')
-    print(f'  Am Rechner öffnen:  {local}')
+    app = local + '/' if args.app_lokal else APP_URL
+    print(f'  App:                {APP_URL}')
+    print(f'  Ohne Internet:      {local}')
     print(f'  Zugangscode:        {cfg["token"]}')
     print(f'  Daten:              {store.file}')
     print(f'  Bestand:            {n.get("members", 0)} Personen, {n.get("courses", 0)} Kurse, {n.get("sessions", 0)} Termine, {n.get("waitlist", 0)} Wartelisten-Einträge\n')
@@ -266,7 +271,8 @@ def main():
         print()
     print('  Beenden: Fenster schließen oder Strg+C\n')
     if not args.no_browser:
-        threading.Timer(1.0, lambda: webbrowser.open(f'{local}/#sync={norm_token(cfg["token"])}')).start()
+        link = f'{app}#sync={norm_token(cfg["token"])}' + ('' if args.app_lokal else f'&url={local}')
+        threading.Timer(1.0, lambda: webbrowser.open(link)).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
