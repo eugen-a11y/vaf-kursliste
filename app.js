@@ -430,7 +430,8 @@ function viewAtt() {
     return `<button class="p ${v}${m.note ? ' hasnote' : ''}" data-act="tick" data-id="${m.id}"><span class="box">${v === 'a' ? '✓' : v === 'e' ? 'E' : ''}</span>
       <span class="pbody">${c.exams && gradeOf(m) ? beltHtml(gradeOf(m)) : ''}<span class="nm">${esc(firstLast(m))}</span><br><span class="sub">${[
         ageNote(m, c, ui.attDate),
-        guest ? 'Gast' : v === 'e' ? 'entschuldigt' : v === 'a' ? 'anwesend' : '',
+        guest ? (db.enrollments.some(x => x.memberId === m.id && x.courseId === c.id) ? '<b style="color:var(--warn)">nicht mehr im Kurs</b>' : 'Gast') : v === 'e' ? 'entschuldigt' : v === 'a' ? 'anwesend' : '',
+        (() => { if (guest || m.left) return ''; const e = db.enrollments.find(x => x.memberId === m.id && x.courseId === c.id && enrActive(x, ui.attDate)); return e && e.to && !e.cancelledOn ? 'im Kurs bis ' + fmt(e.to) : ''; })(),
         m.left ? 'gekündigt zum ' + fmt(m.left) : (() => { const e = db.enrollments.find(x => x.memberId === m.id && x.courseId === c.id && x.cancelledOn && enrActive(x, ui.attDate)); return e ? 'Kurs gekündigt zum ' + fmt(e.to) : ''; })()].filter(Boolean).join(' · ') || '&nbsp;'}</span>${m.note ? `<span class="pnote"><span>${esc(m.note)}</span></span>` : ''}</span></button>`;
   };
   h += `<div class="grid">${list.map(m => card(m, false)).join('')}${extra.map(m => card(m, true)).join('')}</div>
@@ -533,7 +534,7 @@ function memDialog(id) {
       <label style="display:flex;align-items:center;gap:8px;margin-top:20px"><input type="checkbox" name="hasPass" ${m.hasPass ? 'checked' : ''} style="min-height:auto;width:22px;height:22px"> besitzt einen Pass</label></div>
     </details>
     <label class="f">Notiz<textarea name="note" rows="2">${esc(m.note)}</textarea></label>
-    ${hist.length ? `<div><b>Kurs-Verlauf</b><br>${hist.map(e => `<span class="tag">${esc(courseLabel(course(e.courseId)))}: ${fmt(e.from)} – ${e.to ? fmt(e.to) : 'heute'}</span>`).join(' ')}</div>` : ''}
+    ${hist.length ? `<div><b>Kurs-Verlauf</b> <span class="muted">(antippen zum Bearbeiten)</span><br>${hist.map(e => `<button type="button" class="tag" style="border:0;cursor:pointer;font:inherit;font-size:12px;font-weight:700;padding:4px 9px" data-act="enrEdit" data-id="${e.id}">${esc(courseLabel(course(e.courseId)))}: ${e.from === '2000-01-01' ? 'Beginn unbekannt' : fmt(e.from)} – ${e.to ? fmt(e.to) : 'heute'}</button>`).join(' ')}</div>` : ''}
     <div class="acts">${id ? '<button class="btn bad" value="delete" formnovalidate>Löschen</button><button class="btn" value="merge" formnovalidate>Zusammenführen…</button><span class="grow"></span>' : ''}
       <button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Speichern</button></div>`,
   async (d, act) => {
@@ -591,9 +592,11 @@ function moveDialog(id) {
       }
     }
     if (d.mode === 'wechsel' || d.mode === 'ende') {
-      const e = db.enrollments.find(x => x.id === d.fromEnr);
-      if (date <= e.from) { if (!(await ask('Das Datum liegt am oder vor dem Kursbeginn. Kurszuordnung komplett entfernen?', { ok: 'Entfernen', danger: true }))) return false; db.enrollments = db.enrollments.filter(x => x !== e); }
-      else e.to = addDays(date, -1);
+      const e0 = db.enrollments.find(x => x.id === d.fromEnr);
+      // alle noch laufenden Zuordnungen zu diesem Kurs beenden (falls es doppelte gibt)
+      const all = db.enrollments.filter(x => x.memberId === id && x.courseId === e0.courseId && (!x.to || x.to >= date));
+      if (all.some(x => date <= x.from) && !(await ask('Das Datum liegt am oder vor dem Kursbeginn. Diese Kurszuordnung komplett entfernen?', { ok: 'Entfernen', danger: true }))) return false;
+      for (const e of all) { if (date <= e.from) db.enrollments = db.enrollments.filter(x => x !== e); else e.to = addDays(date, -1); }
     }
     const wasGuest = d.mode !== 'ende' && m.guest;
     if (wasGuest) { m.guest = false; m.joined = date; }
@@ -784,6 +787,28 @@ function fillDialog(wid, date) {
     db.enrollments.push({ id: uid(), memberId: mm.id, courseId: c.id, from: d.date, to: mm.left && mm.left >= d.date ? mm.left : null, reason, fromWait: w.id });
     Object.assign(w, { status: 'aufgenommen', doneOn: d.date, memberId: mm.id });
     toast(`${fullName(mm)} aufgenommen`);
+  });
+}
+
+// Eine einzelne Kurszuordnung korrigieren (Beginn, Ende) oder löschen
+function enrDialog(id) {
+  const e = db.enrollments.find(x => x.id === id); if (!e) return;
+  const m = member(e.memberId), c = course(e.courseId);
+  openDialog(`<h2>${esc(fullName(m))} – ${esc(courseLabel(c))}</h2>
+    <div class="row"><label class="f">Im Kurs ab<input type="date" name="from" value="${e.from === '2000-01-01' ? '' : e.from}"></label>
+    <label class="f">Im Kurs bis (leer = weiterhin)<input type="date" name="to" value="${e.to || ''}"></label></div>
+    <p class="muted" style="margin:0">Zum normalen Austragen besser „Kurswechsel → Aus Kurs austragen“ verwenden. Hier lassen sich fehlerhafte Einträge korrigieren.</p>
+    <div class="acts"><button class="btn bad" value="delete" formnovalidate>Zuordnung löschen</button><span class="grow"></span><button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Speichern</button></div>`,
+  async (d, act) => {
+    if (act === 'delete') {
+      if (!(await ask(`Kurszuordnung „${courseLabel(c)}“ löschen? Die Person erscheint dann auch rückwirkend nicht mehr auf den Listen dieses Kurses. Abgehakte Anwesenheiten bleiben erhalten.`, { ok: 'Löschen', danger: true }))) return false;
+      db.enrollments = db.enrollments.filter(x => x !== e); toast('Zuordnung gelöscht'); return;
+    }
+    const from = d.from || '2000-01-01';
+    if (d.to && d.to < from) { say('„Bis“ liegt vor „ab“.'); return false; }
+    e.from = from; e.to = d.to || null;
+    if (!d.to) { delete e.cancelledOn; delete e.cancelReason; }
+    toast('Gespeichert');
   });
 }
 
@@ -1488,7 +1513,7 @@ async function importFiles(files) {
     if (!(await ask('Gerade sind Beispieldaten geladen. Diese werden vor dem Import entfernt.', { ok: 'Entfernen und importieren' }))) return;
     db = empty();
   }
-  const lines = []; let nNew = 0, nEnr = 0, nCrs = 0;
+  const lines = [], skipped = []; let nNew = 0, nEnr = 0, nCrs = 0;
   for (const sh of chosen) {
     let a = 0, e = 0;
     for (const p of sh.people) {
@@ -1502,15 +1527,16 @@ async function importFiles(files) {
       for (const cname of (sh.hasCourse ? p.course.split(/[,/+]/) : [sh.course]).map(x => x.trim()).filter(Boolean)) {
         let c = db.courses.find(x => x.name.toLowerCase() === cname.toLowerCase());
         if (!c) { c = courseFromTitle(cname); db.courses.push(c); nCrs++; }
-        if (!db.enrollments.some(x => x.memberId === m.id && x.courseId === c.id && !x.to)) {
-          db.enrollments.push({ id: uid(), memberId: m.id, courseId: c.id, from: m.joined || p.joined || '2000-01-01', to: m.left || null, reason: 'neu' }); nEnr++; e++;
-        }
+        const had = db.enrollments.filter(x => x.memberId === m.id && x.courseId === c.id);
+        if (had.some(x => !x.to || x.to >= today())) continue;              // ist schon im Kurs
+        if (had.length || (m.left && m.left < today())) { skipped.push(`${fullName(m)} (${c.name})`); continue; } // wurde ausgetragen bzw. ist ausgetreten: nicht still wieder eintragen
+        db.enrollments.push({ id: uid(), memberId: m.id, courseId: c.id, from: m.joined || p.joined || '2000-01-01', to: m.left || null, reason: 'neu' }); nEnr++; e++;
       }
     }
     lines.push(`✓ ${sh.course || sh.label}: ${sh.people.length} Personen (${a} neu)`);
   }
   save(); render();
-  say(`Import fertig\n\n${lines.join('\n')}\n\nGesamt: ${nNew} neue Personen, ${nEnr} Kurszuordnungen, ${nCrs} neue Kurse.${nCrs ? '\n\nBitte unter „Kurse“ Uhrzeit und „Alter bis“ ergänzen.' : ''}`);
+  say(`Import fertig\n\n${lines.join('\n')}\n\nGesamt: ${nNew} neue Personen, ${nEnr} Kurszuordnungen, ${nCrs} neue Kurse.${nCrs ? '\n\nBitte unter „Kurse“ Uhrzeit und „Alter bis“ ergänzen.' : ''}${skipped.length ? `\n\nNicht wieder eingetragen, weil früher aus dem Kurs ausgetragen oder ausgetreten (bei Bedarf über „Kurswechsel“ eintragen):\n${skipped.slice(0, 15).join('\n')}${skipped.length > 15 ? '\n…' : ''}` : ''}`);
 }
 
 // ---------- Daten ----------
@@ -1712,6 +1738,7 @@ document.addEventListener('click', async e => {
     case 'crsNew': crsDialog(); break;
     case 'crsEdit': crsDialog(id); break;
     case 'mergePair': mergeDialog(b.dataset.a, b.dataset.b); break;
+    case 'enrEdit': $('#dlg').close(); setTimeout(() => enrDialog(id), 0); break;
     case 'examNew': examDialog(); break;
     case 'examEdit': examDialog(ui.examId); break;
     case 'examReg': registerExam(id); break;
@@ -1832,7 +1859,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v21'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v22'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
