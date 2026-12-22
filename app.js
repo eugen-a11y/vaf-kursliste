@@ -183,6 +183,21 @@ function choose(msg, options) {
     d.returnValue = ''; d.showModal();
   });
 }
+// Neue Adresse für denselben Server (z. B. Rechnername statt IP); wird vor dem Übernehmen geprüft
+function addrDialog() {
+  openDialog(`<h2>Adresse des Rechners ändern</h2>
+    <label class="f">Neue Adresse<input name="url" value="${esc(sync.url)}" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url" required></label>
+    <p class="muted" style="margin:0">Zum Beispiel <b>http://MEINPC:8765</b> (Rechnername) oder <b>http://192.168.178.20:8765</b>. Die Daten bleiben unverändert.</p>
+    <div class="acts"><button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Prüfen und übernehmen</button></div>`,
+  async d => {
+    let url = d.url.trim().replace(/\/+$/, '');
+    if (!/^https?:\/\//.test(url)) url = 'http://' + url;
+    if (!/:\d+$/.test(url) && url.startsWith('http://') && !url.includes('.ts.net')) url += ':8765';
+    try { await api('/api/sync', { since: sync.seq, changes: {} }, { url, token: sync.token }); }
+    catch (e) { say(netErr(e) ? `Unter ${url} ist der Rechner nicht erreichbar. Die alte Adresse bleibt.` : e.message); return false; }
+    sync.url = url; sync.err = ''; saveSync(); syncStatus(); toast('Neue Adresse funktioniert'); doSync();
+  });
+}
 async function connect(url, token) {
   url = url.trim().replace(/\/+$/, '');
   if (url && !/^https?:\/\//.test(url)) url = 'http://' + url;
@@ -1076,7 +1091,7 @@ function syncCard() {
   if (sync.on) return `<div class="card"><h3 style="margin-top:0">Abgleich mit dem Rechner</h3>
     <p>Verbunden mit <b>${esc(sync.url)}</b>. Abgeglichen wird automatisch, sobald der Rechner erreichbar ist. Ohne Verbindung wird alles auf diesem Gerät zwischengespeichert.</p>
     <p class="muted">Letzter Abgleich: <b>${sync.last ? new Date(sync.last).toLocaleString('de-DE') : 'noch nie'}</b> · Wartende Änderungen: <b>${pending()}</b>${sync.err ? ` · <span style="color:var(--bad)">${esc(sync.err)}</span>` : ''}</p>
-    <div class="bar"><button class="btn pri" data-act="syncNow">Jetzt abgleichen</button><button class="btn" data-act="syncOff">Verbindung trennen</button></div></div>`;
+    <div class="bar"><button class="btn pri" data-act="syncNow">Jetzt abgleichen</button><button class="btn" data-act="syncAddr">Adresse ändern</button><button class="btn" data-act="syncOff">Verbindung trennen</button></div></div>`;
   return `<div class="card"><h3 style="margin-top:0">Abgleich mit dem Rechner</h3>
     <p>Läuft auf dem Rechner der Kursliste-Server, liegen die Daten dort und alle Geräte gleichen sich damit ab. Adresse und Zugangscode zeigt das Server-Fenster beim Start an.</p>
     <div class="row"><label class="f">Adresse des Rechners<input id="syncUrl" placeholder="http://192.168.178.20:8765" value="${esc(serverHere ? location.origin : (sync.url || ''))}" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url"></label>
@@ -1228,6 +1243,7 @@ document.addEventListener('click', async e => {
   switch (b.dataset.act) {
     case 'go': ui.tab = b.dataset.tab; render(); break;
     case 'syncNow': doSync(); break;
+    case 'syncAddr': addrDialog(); break;
     case 'syncConnect': connect($('#syncUrl').value, $('#syncToken').value); break;
     case 'syncOff': if (await ask('Verbindung zum Rechner trennen? Die Daten bleiben auf diesem Gerät, werden aber nicht mehr abgeglichen.' + (pending() ? `\n\nAchtung: ${pending()} Änderungen wurden noch nicht übertragen.` : ''), { ok: 'Trennen', danger: true })) { sync = syncEmpty(); saveSync(); render(); syncStatus(); } break;
     case 'sample': loadSample(); break;
