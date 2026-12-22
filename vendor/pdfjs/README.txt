@@ -1,0 +1,1 @@
+pdfjs-dist 6.5.438 (https://github.com/mozilla/pdf.js), unverändert aus dem npm-Paket übernommen.

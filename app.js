@@ -37,7 +37,7 @@ function ask(msg, { ok = 'OK', cancel = 'Abbrechen', danger = false } = {}) {
 const say = msg => ask(msg, { cancel: '' });
 
 // ---------- Datenhaltung ----------
-const empty = () => ({ version: 1, courses: [], members: [], enrollments: [], sessions: [], waitlist: [], lastBackup: null });
+const empty = () => ({ version: 1, courses: [], members: [], enrollments: [], sessions: [], waitlist: [], exams: [], examentries: [], docs: [], settings: [], lastBackup: null });
 function load() {
   try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.version) return Object.assign(empty(), d); } catch (e) { /* leer */ }
   return empty();
@@ -53,7 +53,8 @@ function save(opt = {}) {
 // ---------- Synchronisation mit dem Rechner ----------
 // Jede Änderung bekommt einen Zeitstempel (_u) und landet in einer Warteschlange.
 // Ist der Rechner erreichbar, wird abgeglichen; ohne Verbindung bleibt alles lokal gespeichert.
-const COLS = ['courses', 'members', 'enrollments', 'sessions', 'waitlist'];
+// Nur Kleinbuchstaben: Der Server speichert nur Datenarten, deren Name aus a–z besteht (sonst wird still verworfen).
+const COLS = ['courses', 'members', 'enrollments', 'sessions', 'waitlist', 'exams', 'examentries', 'docs', 'settings'];
 const SKEY = KEY + '.sync';
 const syncEmpty = () => ({ on: false, url: '', token: '', seq: 0, dirty: {}, del: {}, last: 0, err: '' });
 let sync = (() => { try { return Object.assign(syncEmpty(), JSON.parse(localStorage.getItem(SKEY)) || {}); } catch (e) { return syncEmpty(); } })();
@@ -149,14 +150,14 @@ async function doSync() {
   }
   try {
     const out = await api('/api/sync', { since: sync.seq, changes });
-    const known = (out.version || 1) >= 2 ? COLS : COLS.filter(c => c !== 'waitlist'); // alter Server speichert keine Warteliste
+    const known = (out.version || 1) >= 2 ? COLS : COLS.filter(c => !['waitlist', 'exams', 'examentries', 'docs', 'settings'].includes(c)); // alter Server speichert nur die Grunddaten
     for (const c of known) {
       for (const id of Object.keys(sync.dirty[c] || {})) { const r = db[c].find(x => x.id === id); if (!r || sent[c + id] === r._u) delete sync.dirty[c][id]; }
       for (const [id, u] of Object.entries(sync.del[c] || {})) if (sent['-' + c + id] === u) delete sync.del[c][id];
     }
     const changed = applyIncoming(out.changes);
     sync.seq = out.seq; sync.last = Date.now();
-    sync.err = known.length < COLS.length && pending() ? 'Server auf dem Rechner aktualisieren (Warteliste)' : '';
+    sync.err = known.length < COLS.length && pending() ? 'Server auf dem Rechner aktualisieren' : '';
     if (changed && !document.querySelector('dialog[open]') && !(document.activeElement && document.activeElement.closest('#view') && document.activeElement.matches('input,select,textarea'))) render();
   } catch (e) {
     sync.err = netErr(e) ? 'Rechner nicht erreichbar' : e.message;
@@ -361,7 +362,7 @@ function status(m, d = today()) {
 
 // ---------- UI-Zustand ----------
 const ui = {
-  tab: 'att', attCourse: null, attDate: today(), waitCourse: '',
+  tab: 'att', attCourse: null, attDate: today(), waitCourse: '', examCourse: '', examFilter: '', examId: '',
   memQ: '', memShow: 'aktiv', memCourse: '',
   repPreset: 'month', repFrom: today().slice(0, 8) + '01', repTo: monthEnd(today()), repCourse: ''
 };
@@ -371,7 +372,8 @@ function render() {
   const v = $('#view');
   const n = waiting().length;
   $('#tabs [data-tab=wait]').innerHTML = 'Warteliste' + (n ? ` <span class="cnt">${n}</span>` : '');
-  v.innerHTML = sampleHint() + alertHint() + backupHint() + ({ att: viewAtt, mem: viewMem, crs: viewCrs, wait: viewWait, rep: viewRep, dat: viewDat }[ui.tab])();
+  $('#gear').classList.toggle('on', ui.tab === 'dat');
+  v.innerHTML = sampleHint() + alertHint() + backupHint() + ({ att: viewAtt, mem: viewMem, crs: viewCrs, wait: viewWait, exam: viewExam, rep: viewRep, dat: viewDat }[ui.tab])();
 }
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { ui.tab = b.dataset.tab; render(); window.scrollTo(0, 0); } });
 
@@ -426,7 +428,7 @@ function viewAtt() {
   const card = (m, guest) => {
     const v = att[m.id] || '';
     return `<button class="p ${v}${m.note ? ' hasnote' : ''}" data-act="tick" data-id="${m.id}"><span class="box">${v === 'a' ? '✓' : v === 'e' ? 'E' : ''}</span>
-      <span class="pbody"><span class="nm">${esc(firstLast(m))}</span><br><span class="sub">${[
+      <span class="pbody">${c.exams && m.grade ? beltHtml(m.grade) : ''}<span class="nm">${esc(firstLast(m))}</span><br><span class="sub">${[
         ageNote(m, c, ui.attDate),
         guest ? 'Gast' : v === 'e' ? 'entschuldigt' : v === 'a' ? 'anwesend' : '',
         m.left ? 'gekündigt zum ' + fmt(m.left) : (() => { const e = db.enrollments.find(x => x.memberId === m.id && x.courseId === c.id && x.cancelledOn && enrActive(x, ui.attDate)); return e ? 'Kurs gekündigt zum ' + fmt(e.to) : ''; })()].filter(Boolean).join(' · ') || '&nbsp;'}</span>${m.note ? `<span class="pnote"><span>${esc(m.note)}</span></span>` : ''}</span></button>`;
@@ -523,6 +525,12 @@ function memDialog(id) {
     <div class="row"><label class="f">Geburtsdatum<input name="birthDate" type="date" value="${m.birthDate || ''}"></label>
     <label class="f">Eintritt<input name="joined" type="date" value="${m.joined || ''}"></label></div>
     ${id ? '' : `<label class="f">Kurs<select name="courseId">${courseOptions('', true)}</select></label>`}
+    <details ${m.grade || (id && inExamCourse(m)) ? 'open' : ''}><summary class="muted" style="cursor:pointer;margin-bottom:8px">Gürtel und Prüfung (z. B. Ju-Jutsu)</summary>
+      <div class="row"><label class="f">Aktueller Gurt<select name="grade"><option value="">–</option>${GRADES.map(g => `<option value="${g.k}" ${m.grade === g.k ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
+      <label class="f">Letzte Prüfung am<input name="lastExam" type="date" value="${m.lastExam || ''}"></label></div>
+      <div class="row"><label class="f">Gurtlänge (cm)<input name="beltLength" type="number" min="100" max="400" step="10" inputmode="numeric" value="${m.beltLength || ''}"></label>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:20px"><input type="checkbox" name="hasPass" ${m.hasPass ? 'checked' : ''} style="min-height:auto;width:22px;height:22px"> besitzt einen Pass</label></div>
+    </details>
     <label class="f">Notiz<textarea name="note" rows="2">${esc(m.note)}</textarea></label>
     ${hist.length ? `<div><b>Kurs-Verlauf</b><br>${hist.map(e => `<span class="tag">${esc(courseLabel(course(e.courseId)))}: ${fmt(e.from)} – ${e.to ? fmt(e.to) : 'heute'}</span>`).join(' ')}</div>` : ''}
     <div class="acts">${id ? '<button class="btn bad" value="delete" formnovalidate>Löschen</button><span class="grow"></span>' : ''}
@@ -536,7 +544,8 @@ function memDialog(id) {
       db.waitlist = db.waitlist.filter(w => w.memberId !== id);
       toast('Gelöscht'); return;
     }
-    const fields = { firstName: d.firstName.trim(), lastName: d.lastName.trim(), phone: d.phone.trim(), email: d.email.trim(), birthDate: d.birthDate, joined: d.joined, note: d.note.trim() };
+    const fields = { firstName: d.firstName.trim(), lastName: d.lastName.trim(), phone: d.phone.trim(), email: d.email.trim(), birthDate: d.birthDate, joined: d.joined, note: d.note.trim(),
+      grade: d.grade || '', lastExam: d.lastExam || '', beltLength: d.beltLength ? +d.beltLength : '', hasPass: !!d.hasPass };
     if (id) { Object.assign(m, fields); toast('Gespeichert'); return; }
     if (d.courseId) {
       const cap = await capacityCheck(course(d.courseId), d.joined || today());
@@ -674,6 +683,7 @@ function crsDialog(id) {
     <div class="row"><label class="f">Wochentag<select name="day"><option value="">unregelmäßig</option>${[1, 2, 3, 4, 5, 6, 0].map(i => `<option value="${i}" ${String(c.day) === String(i) ? 'selected' : ''}>${DAYS[i]}</option>`).join('')}</select></label>
     <label class="f">Uhrzeit<input name="time" type="time" value="${esc(c.time)}"></label></div>
     <label class="f">Trainer/in<input name="trainer" value="${esc(c.trainer)}"></label>
+    <label style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="exams" ${c.exams ? 'checked' : ''} style="min-height:auto;width:22px;height:22px"> Kurs mit Gürtelprüfungen (z. B. Ju-Jutsu)</label>
     <label class="f">Plätze (optional, leer = unbegrenzt)<input name="places" type="number" min="0" max="500" inputmode="numeric" value="${c.places ?? ''}"></label>
     <div class="row"><label class="f">Alter von (Jahre, optional)<input name="ageMin" type="number" min="0" max="120" inputmode="numeric" value="${c.ageMin ?? ''}"></label>
     <label class="f">Alter bis (Jahre, optional)<input name="ageMax" type="number" min="0" max="120" inputmode="numeric" value="${c.ageMax ?? ''}"></label></div>
@@ -682,7 +692,7 @@ function crsDialog(id) {
       <button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Speichern</button></div>`,
   (d, act) => {
     if (act === 'delete') { db.courses = db.courses.filter(x => x.id !== id); return; }
-    const f = { name: d.name.trim(), group: d.group.trim(), day: d.day === '' ? '' : +d.day, time: d.time, trainer: d.trainer.trim(), ageMin: d.ageMin === '' ? '' : +d.ageMin, ageMax: d.ageMax === '' ? '' : +d.ageMax, places: d.places === '' ? '' : +d.places, archived: !!d.archived };
+    const f = { name: d.name.trim(), group: d.group.trim(), day: d.day === '' ? '' : +d.day, time: d.time, trainer: d.trainer.trim(), ageMin: d.ageMin === '' ? '' : +d.ageMin, ageMax: d.ageMax === '' ? '' : +d.ageMax, places: d.places === '' ? '' : +d.places, exams: !!d.exams, archived: !!d.archived };
     if (id) Object.assign(c, f); else db.courses.push({ id: uid(), ...f });
     toast('Gespeichert');
   });
@@ -772,6 +782,315 @@ function fillDialog(wid, date) {
     Object.assign(w, { status: 'aufgenommen', doneOn: d.date, memberId: mm.id });
     toast(`${fullName(mm)} aufgenommen`);
   });
+}
+
+// ---------- Gürtel und Prüfungen ----------
+// Reihenfolge nach dem Prüfungsprogramm (Kinder): Spitze und Streifen sind eigene Stufen.
+// codes = Schreibweisen, die beim Import erkannt werden (z. B. aus der Prüfungsliste).
+const GRADES = [
+  { k: 'weiss', name: 'Weiß', c1: '#ffffff', codes: ['w', 'weiß', 'weiss'] },
+  { k: 'gelb-spitze', name: 'Gelbe Spitze', c1: '#ffffff', c2: '#e3b000', s: 'tip', codes: ['wg spitze', 'gelbe spitze', 'gs'] },
+  { k: 'gelb-streifen', name: 'Gelber Streifen', c1: '#ffffff', c2: '#e3b000', s: 'stripe', codes: ['wg', 'gelber streifen', 'weiß-gelb', 'weiss-gelb', 'weißgelb'] },
+  { k: 'gelb', name: 'Gelb · 5. Kyu', c1: '#e3b000', codes: ['g', 'gelb', '5. kyu', '5 kyu'] },
+  { k: 'orange-spitze', name: 'Orange Spitze', c1: '#e3b000', c2: '#e8731a', s: 'tip', codes: ['go spitze', 'orange spitze'] },
+  { k: 'orange-streifen', name: 'Oranger Streifen', c1: '#e3b000', c2: '#e8731a', s: 'stripe', codes: ['go', 'oranger streifen', 'gelb-orange'] },
+  { k: 'orange', name: 'Orange · 4. Kyu', c1: '#e8731a', codes: ['o', 'orange', '4. kyu', '4 kyu'] },
+  { k: 'gruen-streifen', name: 'Grüner Streifen', c1: '#e8731a', c2: '#2e8b3e', s: 'stripe', codes: ['og', 'grüner streifen', 'orange-grün'] },
+  { k: 'gruen', name: 'Grün · 3. Kyu', c1: '#2e8b3e', codes: ['gr', 'grün', 'gruen', '3. kyu', '3 kyu'] },
+  { k: 'blau', name: 'Blau · 2. Kyu', c1: '#2457b3', codes: ['b', 'bl', 'blau', '2. kyu', '2 kyu'] },
+  { k: 'braun', name: 'Braun · 1. Kyu', c1: '#7a4a24', codes: ['br', 'braun', '1. kyu', '1 kyu'] },
+  { k: 'schwarz', name: 'Schwarz · 1. Dan', c1: '#111111', codes: ['s', 'schwarz', '1. dan', '1 dan'] }
+];
+const grade = k => GRADES.find(g => g.k === k);
+const gradeName = k => (grade(k) || {}).name || k || '–';
+const gradeShort = k => ((grade(k) || {}).codes || [''])[0].toUpperCase().replace('SPITZE', 'Spitze');
+const nextGrade = k => { const i = GRADES.findIndex(g => g.k === k); return i >= 0 && i < GRADES.length - 1 ? GRADES[i + 1].k : (k ? '' : GRADES[1].k); };
+const prevGrade = k => { const i = GRADES.findIndex(g => g.k === k); return i > 0 ? GRADES[i - 1].k : ''; };
+function gradeFromText(t) {
+  const n = String(t || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!n) return '';
+  const g = GRADES.find(g => g.codes.includes(n) || g.name.toLowerCase() === n || g.k === n);
+  return g ? g.k : null;
+}
+function beltHtml(k, label) {
+  const g = grade(k); if (!g) return '';
+  const bg = g.s === 'tip' ? `linear-gradient(90deg,${g.c1} 0 72%,${g.c2} 72%)` : g.s === 'stripe' ? `linear-gradient(90deg,${g.c1} 0 40%,${g.c2} 40% 60%,${g.c1} 60%)` : g.c1;
+  return `<span class="belt" style="background:${bg}" title="${esc(g.name)}"></span>${label ? `<span class="beltname">${esc(g.name)}</span>` : ''}`;
+}
+const cfg = () => Object.assign({ readyMonths: 6, readyPct: 60, awayWeeks: 4 }, db.settings.find(x => x.id === 'main') || {});
+function saveCfg() {
+  const v = { readyMonths: +$('#cfMonths').value || 0, readyPct: Math.min(100, +$('#cfPct').value || 0), awayWeeks: Math.max(1, +$('#cfAway').value || 4) };
+  const rec = db.settings.find(x => x.id === 'main');
+  if (rec) Object.assign(rec, v); else db.settings.push({ id: 'main', ...v });
+  save(); render(); toast('Einstellungen gespeichert');
+}
+const addMonths = (d, n) => { const x = new Date(d + 'T12:00'); const day = x.getDate(); x.setDate(1); x.setMonth(x.getMonth() + n); x.setDate(Math.min(day, new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate())); return iso(x); };
+const daysBetween = (a, b) => Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5);
+const examCourses = () => activeCourses().filter(c => c.exams);
+const exam = id => db.exams.find(x => x.id === id);
+const inExamCourse = m => currentEnrollments(m).some(e => (course(e.courseId) || {}).exams);
+// Bereitschaft für die nächste Prüfung: Abstand zur letzten Prüfung, Anwesenheit seitdem, zuletzt da
+function examInfo(m) {
+  const cf = cfg(), t = today();
+  const cids = new Set(db.courses.filter(c => c.exams).map(c => c.id));
+  const passed = db.examentries.filter(e => e.memberId === m.id && e.result === 'bestanden').map(e => (exam(e.examId) || {}).date).filter(Boolean);
+  const last = [m.lastExam, ...passed].filter(Boolean).sort().pop() || '';
+  const readyOn = last ? addMonths(last, cf.readyMonths) : '';
+  const from = last || addMonths(t, -cf.readyMonths);
+  let exp = 0, a = 0, lastSeen = '';
+  for (const s of db.sessions) {
+    if (!cids.has(s.courseId) || s.date > t) continue;
+    const v = s.att[m.id];
+    if (v === 'a' && s.date > lastSeen) lastSeen = s.date;
+    if (s.date < from) continue;
+    const enrolled = db.enrollments.some(e => e.memberId === m.id && e.courseId === s.courseId && enrActive(e, s.date));
+    if (enrolled || v) { exp++; if (v === 'a') a++; }
+  }
+  const pct = exp ? Math.round(100 * a / exp) : null;
+  const away = lastSeen ? daysBetween(lastSeen, t) > cf.awayWeeks * 7 : exp > 0;
+  const next = nextGrade(m.grade);
+  let state, label;
+  if (!next) { state = 'max'; label = 'höchster Gurt erreicht'; }
+  else if (readyOn && readyOn > t) { state = 'wait'; label = `ab ${fmt(readyOn)}`; }
+  else if (pct != null && pct < cf.readyPct) { state = 'train'; label = `nur ${pct} % Training`; }
+  else if (!last) { state = 'unknown'; label = 'letzte Prüfung fehlt'; }
+  else { state = 'ready'; label = 'bereit'; }
+  return { last, readyOn, exp, a, pct, lastSeen, away, next, state, label };
+}
+function viewExam() {
+  const ecs = examCourses();
+  let h = `<h2>Prüfungen</h2>`;
+  if (!ecs.length) return h + `<div class="empty">Noch kein Kurs mit Gürtelprüfungen.<br>Unter <b>Kurse → Bearbeiten</b> bei den Ju-Jutsu-Kursen „Kurs mit Gürtelprüfungen“ anhaken.<br><br><button class="btn pri" data-act="go" data-tab="crs">Zu den Kursen</button></div>`;
+  const cf = cfg();
+  const docs = db.docs;
+  h += `<div class="bar">
+    <select id="examCourse"><option value="">Alle Prüfungskurse</option>${ecs.map(c => `<option value="${c.id}" ${ui.examCourse === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+    <select id="examFilter">${[['', 'Alle'], ['ready', 'Nur bereite'], ['notready', 'Noch nicht bereit'], ['away', 'Länger nicht da']].map(([k, l]) => `<option value="${k}" ${ui.examFilter === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <span class="grow"></span>
+    ${docs.length ? docs.map(x => `<button class="btn" data-act="docOpen" data-id="${x.id}">${esc(x.name.replace(/\.pdf$/i, ''))}</button>`).join('') : '<button class="btn" data-act="go" data-tab="dat">Prüfungsprogramm hinzufügen</button>'}
+  </div>`;
+  // Prüfung auswählen
+  const exs = [...db.exams].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  if (!ui.examId || !exam(ui.examId)) ui.examId = (exs.find(x => x.date >= today()) || exs[0] || {}).id || '';
+  const ex = exam(ui.examId);
+  const entries = ex ? db.examentries.filter(e => e.examId === ex.id && member(e.memberId)) : [];
+  const entryOf = mid => entries.find(e => e.memberId === mid);
+  // Prüflinge
+  const ms = db.members.filter(m => !m.guest && currentEnrollments(m).some(e => (course(e.courseId) || {}).exams && (!ui.examCourse || e.courseId === ui.examCourse))).sort(byFirst);
+  const infos = ms.map(m => ({ m, i: examInfo(m) }));
+  const shown = infos.filter(({ i }) => !ui.examFilter || (ui.examFilter === 'ready' && i.state === 'ready') || (ui.examFilter === 'notready' && i.state !== 'ready') || (ui.examFilter === 'away' && i.away));
+  const cnt = k => infos.filter(x => x.i.state === k).length;
+  h += `<h3>Prüflinge (${ms.length}) <span class="muted" style="font-weight:400;font-size:14px">· bereit ${cnt('ready')} · noch warten ${cnt('wait')} · zu wenig Training ${cnt('train')} · länger nicht da ${infos.filter(x => x.i.away).length}</span></h3>
+  <p class="muted" style="margin:-4px 0 8px">Bereit = mind. ${cf.readyMonths} Monate seit der letzten Prüfung und mind. ${cf.readyPct} % Anwesenheit seitdem. Ändern unter Einstellungen.</p>`;
+  if (!shown.length) h += `<div class="empty">Keine passenden Prüflinge.</div>`;
+  else h += `<div class="tw"><table><thead><tr><th>Name</th><th>Alter</th><th>Gurt</th><th>Nächster</th><th>Letzte Prüfung</th><th class="n">Training seitdem</th><th>Zuletzt da</th><th>Status</th><th class="n">Gurt&shy;länge</th><th>Pass</th><th class="noprint"></th></tr></thead><tbody>
+    ${shown.map(({ m, i }) => { const en = entryOf(m.id); return `<tr>
+      <td><b>${esc(firstLast(m))}</b></td><td>${age(m.birthDate) ?? '–'}</td>
+      <td style="white-space:nowrap">${m.grade ? beltHtml(m.grade, true) : '<span class="muted">–</span>'}</td>
+      <td style="white-space:nowrap">${i.next ? beltHtml(i.next, true) : '–'}</td>
+      <td>${i.last ? `${fmt(i.last)}<br><span class="muted">vor ${Math.max(0, Math.round(daysBetween(i.last, today()) / 30.4))} Mon.</span>` : '<span class="tag warn">fehlt</span>'}</td>
+      <td class="n">${i.exp ? `${i.pct} %<br><span class="muted">${i.a} von ${i.exp}</span>` : '–'}</td>
+      <td>${i.lastSeen ? fmt(i.lastSeen) : '–'}${i.away ? `<br><span class="tag warn">${i.lastSeen ? 'seit ' + Math.floor(daysBetween(i.lastSeen, today()) / 7) + ' Wochen nicht da' : 'nie da'}</span>` : ''}</td>
+      <td><span class="tag ${i.state === 'ready' ? 'ok' : i.state === 'wait' ? '' : i.state === 'max' ? '' : 'warn'}">${esc(i.label)}</span></td>
+      <td class="n">${m.beltLength || '–'}</td><td>${m.hasPass ? '✓' : '<span class="tag warn">fehlt</span>'}</td>
+      <td class="noprint" style="white-space:nowrap">${ex && i.next ? (en ? `<button class="btn sm" data-act="entryEdit" data-id="${en.id}">angemeldet</button>` : `<button class="btn sm ${i.state === 'ready' ? 'pri' : ''}" data-act="examReg" data-id="${m.id}">Anmelden</button>`) : ''}
+        <button class="btn sm" data-act="examMem" data-id="${m.id}">Gurt…</button></td></tr>`; }).join('')}
+    </tbody></table></div>`;
+  // Prüfung
+  h += `<h3>Prüfung</h3><div class="bar">
+    ${exs.length ? `<select id="examSel">${exs.map(x => `<option value="${x.id}" ${x.id === ui.examId ? 'selected' : ''}>${esc(x.name)} · ${fmt(x.date)}</option>`).join('')}</select><button class="btn" data-act="examEdit">Bearbeiten</button>` : ''}
+    <button class="btn pri" data-act="examNew">+ Neue Prüfung</button>
+    ${ex ? `<span class="grow"></span><label class="btn">Prüfungsliste importieren<input type="file" accept=".xlsx,.csv" id="examFile" hidden></label><button class="btn" data-act="examExport">Als Excel-Liste (CSV)</button>` : ''}</div>`;
+  if (!ex) return h + `<p class="muted">Lege eine Prüfung an, um Prüflinge anzumelden.</p>`;
+  const sorted = [...entries].sort((a, b) => (a.group || '9').localeCompare(b.group || '9', 'de', { numeric: true }) || byFirst(member(a.memberId), member(b.memberId)));
+  const nOk = entries.filter(e => e.ok).length, nPaid = entries.filter(e => e.paid).length, noPass = entries.filter(e => !member(e.memberId).hasPass).length;
+  h += `<p style="margin:0 0 8px">${ex.note ? esc(ex.note) + ' · ' : ''}<b>${entries.length}</b> angemeldet · Status ok <b>${nOk}</b> · bezahlt <b>${nPaid}</b>${noPass ? ` · <span class="tag warn">${noPass} ohne Pass</span>` : ''}</p>`;
+  if (entries.length) {
+    // Gurtbestellung: Ziel-Gurt × Länge
+    const lens = [...new Set(entries.map(e => e.beltLength || member(e.memberId).beltLength || 0))].sort((a, b) => a - b);
+    const tg = GRADES.filter(g => entries.some(e => e.target === g.k));
+    h += `<details open><summary class="muted" style="cursor:pointer">Gurtbestellung (Ziel-Gurt × Länge)</summary><div class="tw" style="margin-top:6px"><table><thead><tr><th>Ziel-Gurt</th>${lens.map(l => `<th class="n">${l ? l + ' cm' : 'ohne Länge'}</th>`).join('')}<th class="n">Summe</th></tr></thead><tbody>
+      ${tg.map(g => { const es = entries.filter(e => e.target === g.k); return `<tr><td style="white-space:nowrap">${beltHtml(g.k, true)}</td>${lens.map(l => `<td class="n">${es.filter(e => (e.beltLength || member(e.memberId).beltLength || 0) === l).length || ''}</td>`).join('')}<td class="n"><b>${es.length}</b></td></tr>`; }).join('')}
+    </tbody></table></div></details>
+    <div class="tw"><table><thead><tr><th class="n">Gr.</th><th>Name</th><th>Alter</th><th>Ziel-Gurt</th><th class="n">Länge</th><th>Pass</th><th>Bezahlt</th><th>Status</th><th>Ergebnis</th><th class="noprint"></th></tr></thead><tbody>
+      ${sorted.map(e => { const m = member(e.memberId); return `<tr><td class="n">${esc(e.group || '')}</td><td><b>${esc(firstLast(m))}</b></td><td>${age(m.birthDate) ?? '–'}</td>
+        <td style="white-space:nowrap">${grade(e.target) ? beltHtml(e.target, true) : `<span class="tag warn">${esc(e.target || '–')}</span>`}</td><td class="n">${e.beltLength || m.beltLength || '–'}</td>
+        <td>${m.hasPass ? '✓' : '<span class="tag warn">fehlt</span>'}</td><td>${e.paid ? '✓' : '<span class="tag warn">offen</span>'}</td><td>${e.ok ? '<span class="tag ok">ok</span>' : '<span class="tag">offen</span>'}</td>
+        <td>${e.result === 'bestanden' ? '<span class="tag ok">bestanden</span>' : e.result ? `<span class="tag bad">${esc(e.result)}</span>` : '–'}</td>
+        <td class="noprint"><button class="btn sm" data-act="entryEdit" data-id="${e.id}">Bearbeiten</button></td></tr>`; }).join('')}
+    </tbody></table></div>
+    ${ex.date <= today() && entries.some(e => !e.result) ? `<div class="bar"><button class="btn" data-act="examPassAll">Alle mit Status ok als bestanden eintragen</button></div>` : ''}`;
+  }
+  return h;
+}
+function examDialog(id) {
+  const x = id ? exam(id) : { name: 'Gürtelprüfung', date: '', note: '' };
+  openDialog(`<h2>${id ? 'Prüfung bearbeiten' : 'Neue Prüfung'}</h2>
+    <label class="f">Bezeichnung<input name="name" value="${esc(x.name)}" required></label>
+    <div class="row"><label class="f">Datum<input name="date" type="date" value="${x.date || ''}" required></label><label class="f">Ort / Uhrzeit (optional)<input name="note" value="${esc(x.note || '')}"></label></div>
+    <div class="acts">${id ? '<button class="btn bad" value="delete" formnovalidate>Löschen</button><span class="grow"></span>' : ''}<button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Speichern</button></div>`,
+  async (d, act) => {
+    if (act === 'delete') {
+      if (!(await ask('Prüfung mit allen Anmeldungen löschen? Bereits eingetragene Gurte der Mitglieder bleiben.', { ok: 'Löschen', danger: true }))) return false;
+      db.examentries = db.examentries.filter(e => e.examId !== id); db.exams = db.exams.filter(e => e.id !== id); ui.examId = ''; return;
+    }
+    const f = { name: d.name.trim(), date: d.date, note: d.note.trim() };
+    if (id) Object.assign(x, f); else { const n = { id: uid(), ...f }; db.exams.push(n); ui.examId = n.id; }
+  });
+}
+function registerExam(mid) {
+  const m = member(mid), ex = exam(ui.examId); if (!m || !ex) return;
+  if (db.examentries.some(e => e.examId === ex.id && e.memberId === mid)) return;
+  db.examentries.push({ id: uid(), examId: ex.id, memberId: mid, target: nextGrade(m.grade), group: '', beltLength: m.beltLength || '', paid: false, ok: false, registered: true, result: '' });
+  save(); render(); toast(`${firstLast(m)} angemeldet`);
+}
+// Ergebnis „bestanden“ setzt den neuen Gurt und das Prüfungsdatum; zurücknehmen stellt den alten Stand her
+function applyResult(e, result) {
+  const m = member(e.memberId), ex = exam(e.examId);
+  if (e.result !== 'bestanden' && result === 'bestanden') { e.prevGrade = m.grade || ''; e.prevLastExam = m.lastExam || ''; if (grade(e.target)) m.grade = e.target; m.lastExam = ex.date; }
+  if (e.result === 'bestanden' && result !== 'bestanden') { m.grade = e.prevGrade ?? m.grade; m.lastExam = e.prevLastExam ?? m.lastExam; }
+  e.result = result;
+}
+function entryDialog(id) {
+  const e = db.examentries.find(x => x.id === id); if (!e) return;
+  const m = member(e.memberId);
+  openDialog(`<h2>${esc(firstLast(m))} – Anmeldung</h2>
+    <p class="muted" style="margin:0">Aktueller Gurt: ${m.grade ? beltHtml(m.grade, true) : '–'}</p>
+    <div class="row"><label class="f">Ziel-Gurt<select name="target">${GRADES.map(g => `<option value="${g.k}" ${e.target === g.k ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
+    <label class="f">Prüfungsgruppe<input name="group" value="${esc(e.group || '')}" inputmode="numeric"></label></div>
+    <div class="row"><label class="f">Gurtlänge (cm)<input name="beltLength" type="number" min="100" max="400" step="10" value="${e.beltLength || m.beltLength || ''}"></label><span></span></div>
+    <div style="display:flex;gap:18px;flex-wrap:wrap">
+      ${[['hasPass', 'besitzt einen Pass', m.hasPass], ['paid', 'bezahlt', e.paid], ['ok', 'Status ok (vollständig, darf teilnehmen)', e.ok]].map(([n, l, v]) => `<label style="display:flex;align-items:center;gap:8px"><input type="checkbox" name="${n}" ${v ? 'checked' : ''} style="min-height:auto;width:22px;height:22px"> ${l}</label>`).join('')}</div>
+    <label class="f">Ergebnis<select name="result">${[['', 'offen'], ['bestanden', 'bestanden'], ['nicht bestanden', 'nicht bestanden'], ['nicht angetreten', 'nicht angetreten']].map(([v, l]) => `<option value="${v}" ${e.result === v ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+    <p class="muted" style="margin:0">„bestanden“ trägt den Ziel-Gurt und das Prüfungsdatum beim Mitglied ein.</p>
+    <div class="acts"><button class="btn bad" value="remove" formnovalidate>Abmelden</button><span class="grow"></span><button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Speichern</button></div>`,
+  (d, act) => {
+    if (act === 'remove') { if (e.result === 'bestanden') applyResult(e, ''); db.examentries = db.examentries.filter(x => x !== e); toast('Abgemeldet'); return; }
+    Object.assign(e, { target: d.target, group: d.group.trim(), beltLength: d.beltLength ? +d.beltLength : '', paid: !!d.paid, ok: !!d.ok });
+    if (d.beltLength) m.beltLength = +d.beltLength;
+    m.hasPass = !!d.hasPass;
+    applyResult(e, d.result);
+    toast('Gespeichert');
+  });
+}
+async function passAll() {
+  const es = db.examentries.filter(e => e.examId === ui.examId && e.ok && !e.result && member(e.memberId));
+  if (!es.length) return;
+  if (!(await ask(`${es.length} Prüflinge mit Status „ok“ als bestanden eintragen? Ihr neuer Gurt und das Prüfungsdatum werden gesetzt. Einzelne lassen sich danach noch ändern.`, { ok: 'Eintragen' }))) return;
+  es.forEach(e => applyResult(e, 'bestanden')); save(); render(); toast(`${es.length} × bestanden eingetragen`);
+}
+function exportExam() {
+  const ex = exam(ui.examId); if (!ex) return;
+  const yes = v => v ? 'x' : '';
+  const rows = db.examentries.filter(e => e.examId === ex.id && member(e.memberId)).map(e => { const m = member(e.memberId); return [m.firstName, m.lastName, m.email, m.phone, fmt(m.birthDate), age(m.birthDate) ?? '', yes(e.registered !== false), m.hasPass ? '+' : '', grade(e.target) ? gradeShort(e.target) : e.target, e.beltLength || m.beltLength || '', e.ok ? 'ok' : '', yes(e.paid), e.group || '']; });
+  download(`pruefungsliste_${ex.date}.csv`, toCsv([['Vorname', 'Name', 'Email', 'Telefonnummer', 'Geburtsdatum', 'Alter', 'zur Prüfung angemeldet', 'besitzt einen Pass', 'Ziel-Gurt', 'Größe', 'Status', 'Bezahlt', 'Prüfungsgruppe'], ...rows]), 'text/csv');
+}
+// Prüfungsliste aus Excel übernehmen (Aufbau wie die bisherige Liste, Name und Vorname müssen gefüllt sein)
+async function importExamList(file) {
+  const ex = exam(ui.examId); if (!ex) return;
+  if (db.sample) { say('Gerade sind Beispieldaten geladen. Bitte zuerst oben „Mit eigenen Daten starten“ tippen, die Kurse anlegen und dann die Prüfungsliste importieren.'); return; }
+  let sheets;
+  try { sheets = /\.xlsx$/i.test(file.name) ? await readXlsx(file) : [{ name: file.name, rows: parseCsv(await file.text()), fills: [] }]; }
+  catch (e) { say('Die Datei konnte nicht gelesen werden (' + e.message + ').'); return; }
+  const sh = sheets.find(x => x.rows.slice(0, 10).some(r => r.some(c => /gurt/i.test(c)))) || sheets[0];
+  const hi = sh.rows.slice(0, 10).findIndex(r => r.some(c => ['vorname', 'name', 'nachname'].includes(normHead(c))));
+  if (hi < 0) { say('Keine Kopfzeile mit „Vorname“ / „Name“ gefunden.'); return; }
+  const head = sh.rows[hi].map(normHead);
+  const col = test => head.findIndex(test);
+  const ci = { first: col(h => h === 'vorname'), last: col(h => ['name', 'nachname', 'familienname'].includes(h)), email: col(h => ['email', 'mail', 'emailadresse'].includes(h)),
+    phone: col(h => h.startsWith('telefon') || ['handy', 'mobil'].includes(h)), birth: col(h => h.startsWith('geburt') || h === 'gebdatum'), reg: col(h => h.includes('angemeldet')),
+    pass: col(h => h.includes('pass')), target: col(h => h.includes('gurt') && !h.includes('länge')), len: col(h => ['größe', 'groesse', 'gurtlänge', 'länge', 'laenge'].includes(h)),
+    status: col(h => h === 'status'), paid: col(h => h.includes('bezahlt')), group: col(h => h.includes('gruppe')) };
+  const get = (r, i) => i >= 0 ? String(r[i] ?? '').trim() : '';
+  const yes = v => /^(x|\+|ja|j|1|ok|✓|true|wahr)$/i.test(String(v).trim());
+  const green = c => /^(ff)?(00b050|92d050|00ff00|c6efce|a9d08e|70ad47|548235)$/i.test(c || '');
+  const data = [], noName = [], unknown = new Set();
+  sh.rows.slice(hi + 1).forEach((r, i) => {
+    if (!r.some(c => String(c).trim())) return;
+    const first = get(r, ci.first), last = get(r, ci.last);
+    if (!first && !last) { noName.push(i); return; }
+    const tRaw = get(r, ci.target), t = gradeFromText(tRaw);
+    if (tRaw && t === null) unknown.add(tRaw);
+    data.push({ first, last, email: get(r, ci.email), phone: get(r, ci.phone), birthDate: parseDate(get(r, ci.birth)), reg: ci.reg < 0 || yes(get(r, ci.reg)),
+      pass: yes(get(r, ci.pass)), target: t || tRaw, len: parseInt(get(r, ci.len)) || '', ok: yes(get(r, ci.status)) || green((sh.fills[hi + 1 + i] || [])[ci.status]), paid: yes(get(r, ci.paid)), group: get(r, ci.group) });
+  });
+  if (!data.length) { say(`In der Liste stehen keine Namen${noName.length ? ` (${noName.length} Zeilen ohne Vor- und Nachname)` : ''}. Für den Import müssen Vorname und Name ausgefüllt sein.`); return; }
+  const ecs = examCourses();
+  const found = data.filter(p => db.members.some(m => m.lastName.toLowerCase() === p.last.toLowerCase() && (m.firstName || '').toLowerCase() === p.first.toLowerCase())).length;
+  const pick = await choose(`${data.length} Prüflinge in „${sh.name}“ gefunden: ${found} sind schon in der Kursliste, ${data.length - found} kommen neu dazu.${noName.length ? `\n${noName.length} Zeilen ohne Namen werden übersprungen.` : ''}${unknown.size ? `\nUnbekannte Gurt-Kürzel: ${[...unknown].join(', ')} (werden als Text übernommen).` : ''}\n\nNeue Personen eintragen in:`,
+    [...ecs.map(c => [c.id, c.name]), ['-', 'keinen Kurs']]);
+  if (!pick) return;
+  let nNew = 0, nUpd = 0;
+  for (const p of data) {
+    let m = db.members.find(x => x.lastName.toLowerCase() === p.last.toLowerCase() && (x.firstName || '').toLowerCase() === p.first.toLowerCase());
+    if (!m) {
+      m = { id: uid(), firstName: p.first, lastName: p.last, phone: p.phone, email: p.email, birthDate: p.birthDate, joined: '', note: '', left: null, cancelledOn: null, cancelReason: '' };
+      db.members.push(m); nNew++;
+      if (pick !== '-') db.enrollments.push({ id: uid(), memberId: m.id, courseId: pick, from: '2000-01-01', to: null, reason: 'neu' });
+    } else nUpd++;
+    for (const [k, v] of [['phone', p.phone], ['email', p.email], ['birthDate', p.birthDate]]) if (v && !m[k]) m[k] = v;
+    if (p.len) m.beltLength = p.len;
+    m.hasPass = p.pass;
+    if (!m.grade && grade(p.target)) m.grade = prevGrade(p.target);
+    if (!p.reg) continue;
+    let e = db.examentries.find(x => x.examId === ex.id && x.memberId === m.id);
+    if (!e) { e = { id: uid(), examId: ex.id, memberId: m.id, result: '' }; db.examentries.push(e); }
+    Object.assign(e, { target: p.target || nextGrade(m.grade), group: p.group, beltLength: p.len, paid: p.paid, ok: p.ok, registered: true });
+  }
+  save(); render();
+  say(`Import fertig: ${data.filter(p => p.reg).length} Anmeldungen für „${ex.name}“, ${nNew} neue Personen, ${nUpd} vorhandene aktualisiert.`);
+}
+
+// ---------- Dokumente (PDF) ----------
+async function addDoc(file) {
+  if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') { say('Bitte eine PDF-Datei wählen.'); return; }
+  if (file.size > 3 * 1024 * 1024) { say('Die Datei ist größer als 3 MB. Bitte eine kleinere PDF verwenden.'); return; }
+  const data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(file); });
+  const old = db.docs.find(x => x.name === file.name);
+  if (old && !(await ask(`„${file.name}“ gibt es schon. Durch die neue Datei ersetzen?`, { ok: 'Ersetzen' }))) return;
+  if (old) Object.assign(old, { data, size: file.size, addedOn: today() });
+  else db.docs.push({ id: uid(), name: file.name, mime: 'application/pdf', size: file.size, addedOn: today(), data });
+  save(); render(); toast('Dokument gespeichert');
+}
+let viewer = null;
+async function openDoc(id) {
+  const d = db.docs.find(x => x.id === id); if (!d) return;
+  const v = document.createElement('div');
+  v.id = 'viewer';
+  v.innerHTML = `<div class="vbar"><b class="grow">${esc(d.name.replace(/\.pdf$/i, ''))}</b><button class="btn sm" data-act="viewerZoom" data-z="-1" aria-label="kleiner">−</button><button class="btn sm" data-act="viewerZoom" data-z="1" aria-label="größer">+</button><button class="btn sm pri" data-act="viewerClose">Schließen</button></div><div class="vpages"><p class="muted" style="padding:20px">Wird geladen …</p></div>`;
+  document.body.appendChild(v);
+  try {
+    const pdfjs = await import('./vendor/pdfjs/pdf.min.mjs');
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL('vendor/pdfjs/pdf.worker.min.mjs', location.href).href;
+    const bytes = Uint8Array.from(atob(d.data), ch => ch.charCodeAt(0));
+    const task = pdfjs.getDocument({ data: bytes });
+    const pdf = await task.promise;
+    if (!document.body.contains(v)) { task.destroy(); return; } // schon geschlossen
+    viewer = { el: v, pdf, task, zoom: 1 };
+    await drawViewer();
+  } catch (e) { v.querySelector('.vpages').innerHTML = `<p style="padding:20px">Das Dokument konnte nicht angezeigt werden (${esc(e.message)}).</p>`; }
+}
+async function drawViewer() {
+  if (!viewer) return;
+  const me = viewer;
+  const box = viewer.el.querySelector('.vpages');
+  const w = Math.max(320, box.clientWidth - 24) * viewer.zoom, dpr = Math.min(window.devicePixelRatio || 1, 3);
+  box.innerHTML = '';
+  for (let i = 1; i <= viewer.pdf.numPages; i++) {
+    if (viewer !== me) return; // inzwischen geschlossen
+    const page = await viewer.pdf.getPage(i);
+    const base = page.getViewport({ scale: 1 });
+    const vp = page.getViewport({ scale: w / base.width * dpr });
+    const cv = document.createElement('canvas');
+    cv.width = vp.width; cv.height = vp.height; cv.style.width = w + 'px';
+    box.appendChild(cv);
+    await page.render({ canvasContext: cv.getContext('2d'), viewport: vp, canvas: cv }).promise;
+  }
+}
+function zoomViewer(dir) { if (!viewer) return; viewer.zoom = Math.min(3, Math.max(1, viewer.zoom + dir * .5)); drawViewer(); }
+function closeViewer() {
+  const v = $('#viewer'); if (v) v.remove();
+  if (viewer) { try { viewer.task.destroy(); } catch (e) { /* egal */ } viewer = null; }
 }
 
 // ---------- Auswertung ----------
@@ -992,23 +1311,32 @@ async function readXlsx(file) {
   const sst = await xml('xl/sharedStrings.xml');
   const strings = sst ? tags(sst, 'si').map(si => tags(si, 't').filter(t => t.parentNode.nodeName !== 'rPh').map(t => t.textContent).join('')) : [];
   const colIdx = ref => { let n = 0; for (const ch of ref.replace(/\d+$/, '')) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+  // Hintergrundfarbe je Zellformat (z. B. grün markierter Status)
+  const st = await xml('xl/styles.xml'); let xfFill = [];
+  if (st) {
+    const fills = tags(st, 'fill').map(f => { const fg = f.getElementsByTagName('fgColor')[0]; const pt = f.getElementsByTagName('patternFill')[0]; return pt && pt.getAttribute('patternType') === 'solid' && fg ? (fg.getAttribute('rgb') || (fg.getAttribute('theme') ? 'theme' + fg.getAttribute('theme') : '')) : ''; });
+    const cx = st.getElementsByTagName('cellXfs')[0];
+    xfFill = cx ? tags(cx, 'xf').map(x => fills[+x.getAttribute('fillId') || 0] || '') : [];
+  }
   const out = [];
   for (const sh of tags(wb, 'sheet')) {
     if (sh.getAttribute('state') === 'hidden' || sh.getAttribute('state') === 'veryHidden') continue;
     const target = rels[sh.getAttribute('r:id')] || '';
     const doc = await xml(target.startsWith('/') ? target : 'xl/' + target);
     if (!doc) continue;
-    const rows = [];
+    const rows = [], fillRows = [];
     for (const row of tags(doc, 'row')) {
-      const r = [];
+      const r = [], fr = [];
       for (const c of tags(row, 'c')) {
         const t = c.getAttribute('t'), v = c.getElementsByTagName('v')[0];
         const val = t === 's' ? strings[+(v && v.textContent)] : t === 'inlineStr' ? tags(c, 't').map(x => x.textContent).join('') : v ? v.textContent : '';
         r[colIdx(c.getAttribute('r'))] = val ?? '';
+        fr[colIdx(c.getAttribute('r'))] = xfFill[+c.getAttribute('s') || 0] || '';
       }
       rows[+row.getAttribute('r') - 1] = Array.from(r, x => x ?? '');
+      fillRows[+row.getAttribute('r') - 1] = Array.from(fr, x => x ?? '');
     }
-    out.push({ name: sh.getAttribute('name'), rows: Array.from(rows, x => x || []) });
+    out.push({ name: sh.getAttribute('name'), rows: Array.from(rows, x => x || []), fills: Array.from(fillRows, x => x || []) });
   }
   return out;
 }
@@ -1100,7 +1428,19 @@ function syncCard() {
 }
 function viewDat() {
   const kb = Math.round(JSON.stringify(db).length / 1024);
-  return `<h2>Daten</h2>${syncCard()}
+  const cf = cfg();
+  return `<h2>Einstellungen</h2>${syncCard()}
+  <div class="card"><h3 style="margin-top:0">Dokumente</h3>
+    <p>PDFs wie das Prüfungsprogramm. Sie werden über den Rechner auf alle verbundenen Geräte verteilt und sind auch offline lesbar. Sie liegen nicht im Internet.</p>
+    ${db.docs.length ? `<div class="tw"><table><tbody>${[...db.docs].sort((a, b) => a.name.localeCompare(b.name, 'de')).map(x => `<tr><td><b>${esc(x.name)}</b><br><span class="muted">${Math.round(x.size / 1024)} KB · ${fmt(x.addedOn)}</span></td>
+      <td style="white-space:nowrap;text-align:right"><button class="btn sm pri" data-act="docOpen" data-id="${x.id}">Öffnen</button> <button class="btn sm bad" data-act="docDel" data-id="${x.id}">Löschen</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Noch keine Dokumente.</p>'}
+    <div class="bar"><label class="btn">PDF hinzufügen<input type="file" accept="application/pdf,.pdf" id="docFile" hidden></label></div></div>
+  <div class="card"><h3 style="margin-top:0">Prüfungen</h3>
+    <p>Wann gilt jemand als bereit für die nächste Gürtelprüfung?</p>
+    <div class="row"><label class="f">Mindestabstand zur letzten Prüfung (Monate)<input id="cfMonths" type="number" min="0" max="36" value="${cf.readyMonths}"></label>
+    <label class="f">Mindest-Anwesenheit seitdem (%)<input id="cfPct" type="number" min="0" max="100" value="${cf.readyPct}"></label></div>
+    <div class="row" style="margin-top:10px"><label class="f">Hinweis „länger nicht da“ nach (Wochen)<input id="cfAway" type="number" min="1" max="52" value="${cf.awayWeeks}"></label><span></span></div>
+    <div class="bar" style="margin-top:10px"><button class="btn pri" data-act="cfSave">Speichern</button></div></div>
   <div class="card"><h3 style="margin-top:0">Sicherung</h3>
     <p>Alle Daten liegen ausschließlich auf diesem Gerät im Browser. Werden die Browserdaten gelöscht oder geht das Tablet verloren, sind sie weg – deshalb regelmäßig sichern (z. B. in Google Drive oder per Mail an dich).</p>
     <p class="muted">Letzte Sicherung: <b>${db.lastBackup ? new Date(db.lastBackup).toLocaleString('de-DE') : 'noch nie'}</b> · ${db.members.length} Mitglieder · ${db.courses.length} Kurse · ${db.sessions.length} Termine · ${kb} KB</p>
@@ -1137,13 +1477,14 @@ function sampleData() {
   db = d0;
   const C = [
     ['Seniorengymnastik', 1, '10:00', 'Helga', 60, '', 14], ['Kinderturnen 4–6 J.', 1, '15:30', 'Jana', 4, 6, 12], ['Eltern-Kind-Turnen', 2, '10:00', 'Jana', 1, 3, 10],
-    ['Yoga', 3, '19:00', 'Mira', 16, '', 12], ['Rückenfit', 4, '18:00', 'Tobias', 18, '', 12], ['Zumba', 5, '18:30', 'Lea', 14, '', 15]
+    ['Yoga', 3, '19:00', 'Mira', 16, '', 12], ['Rückenfit', 4, '18:00', 'Tobias', 18, '', 12], ['Zumba', 5, '18:30', 'Lea', 14, '', 15], ['Ju-Jutsu Kinder', 3, '16:30', 'Kai', 6, 14, 20]
   ].map(([name, day, time, trainer, ageMin, ageMax, places]) => ({ id: uid(), name, day, time, trainer, ageMin, ageMax, places, archived: false }));
-  const BIRTH = [['1944-01-01', '1962-12-31'], ['2019-06-01', '2022-12-31'], ['2022-06-01', '2025-06-30'], ['1965-01-01', '2002-12-31'], ['1955-01-01', '1995-12-31'], ['1975-01-01', '2008-12-31']];
+  C[6].exams = true; C[6].group = 'Ju-Jutsu';
+  const BIRTH = [['1944-01-01', '1962-12-31'], ['2019-06-01', '2022-12-31'], ['2022-06-01', '2025-06-30'], ['1965-01-01', '2002-12-31'], ['1955-01-01', '1995-12-31'], ['1975-01-01', '2008-12-31'], ['2012-03-01', '2019-12-31']];
   d0.courses = C;
   const FIRST = ['Anna', 'Ben', 'Clara', 'David', 'Emma', 'Felix', 'Greta', 'Hannah', 'Ida', 'Jonas', 'Karla', 'Leon', 'Mia', 'Noah', 'Olivia', 'Paul', 'Rosa', 'Samuel', 'Tilda', 'Uwe', 'Vera', 'Wilhelm', 'Yara', 'Zoe', 'Brigitte', 'Dieter', 'Elke', 'Gerd', 'Heike', 'Karin', 'Monika', 'Petra', 'Renate', 'Sabine', 'Thomas', 'Ursula', 'Lina', 'Mats', 'Nele', 'Ole', 'Pia', 'Theo', 'Ella', 'Finn', 'Luisa', 'Milan', 'Sophie', 'Erik'];
   const LAST = ['Becker', 'Schulz', 'Hoffmann', 'Koch', 'Richter', 'Klein', 'Wolf', 'Neumann', 'Schwarz', 'Zimmermann', 'Braun', 'Krüger', 'Hartmann', 'Lange', 'Werner', 'Krause', 'Lehmann', 'Köhler', 'Maier', 'Huber', 'Kaiser', 'Fuchs', 'Peters', 'Lang', 'Scholz', 'Möller', 'Weiß', 'Jung', 'Hahn', 'Vogel', 'Friedrich', 'Keller', 'Günther', 'Frank', 'Berger', 'Winkler', 'Roth', 'Beck', 'Lorenz', 'Baumann', 'Albrecht', 'Simon', 'Ludwig', 'Böhm', 'Winter', 'Kraus', 'Martin', 'Schuster'];
-  const want = [9, 10, 8, 9, 10, 8]; // Teilnehmer je Kurs
+  const want = [9, 10, 8, 9, 10, 8, 16]; // Teilnehmer je Kurs
   const rel = {};
   let n = 0;
   const newMember = (joined, extra = {}) => {
@@ -1224,6 +1565,17 @@ function sampleData() {
   const switcher = roster(C[2].id, end).find(m => age(m.birthDate) >= 3);
   if (switcher) d0.waitlist.push({ id: uid(), courseId: C[1].id, memberId: switcher.id, firstName: switcher.firstName, lastName: switcher.lastName, birthDate: switcher.birthDate, phone: switcher.phone, email: '', note: 'möchte wechseln', addedOn: '2026-10-01', status: 'wartet' });
   d0.waitlist.push({ id: uid(), courseId: C[3].id, memberId: null, firstName: 'Sanne', lastName: 'Kühn', birthDate: '1990-07-07', phone: '', email: '', note: '', addedOn: '2026-03-01', status: 'abgesagt', doneOn: '2026-05-10' });
+  // Ju-Jutsu: Gurte, Gurtlängen, letzte Prüfung und eine anstehende Prüfung
+  roster(C[6].id, end).forEach((m, i) => {
+    const a = age(m.birthDate) || 8;
+    m.grade = GRADES[Math.min(8, 1 + Math.floor(rnd() * Math.min(8, a - 4)))].k;
+    m.beltLength = a < 9 ? 220 : a < 12 ? 240 : 260;
+    m.hasPass = rnd() < .9;
+    m.lastExam = rnd() < .85 ? randDate('2025-03-01', '2026-11-15') : '';
+  });
+  const ex = { id: uid(), name: 'Gürtelprüfung Frühjahr 2027', date: '2027-03-20', note: 'Dojo, 10 Uhr' };
+  d0.exams.push(ex);
+  roster(C[6].id, end).slice(0, 6).forEach((m, i) => d0.examentries.push({ id: uid(), examId: ex.id, memberId: m.id, target: nextGrade(m.grade) || m.grade, group: String(1 + (i % 3)), beltLength: m.beltLength, paid: i % 2 === 0, ok: i < 3, registered: true, result: '' }));
   return d0;
 }
 async function loadSample() {
@@ -1260,6 +1612,18 @@ document.addEventListener('click', async e => {
     case 'memCancel': cancelDialog(id); break;
     case 'crsNew': crsDialog(); break;
     case 'crsEdit': crsDialog(id); break;
+    case 'examNew': examDialog(); break;
+    case 'examEdit': examDialog(ui.examId); break;
+    case 'examReg': registerExam(id); break;
+    case 'entryEdit': entryDialog(id); break;
+    case 'examMem': memDialog(id); break;
+    case 'examExport': exportExam(); break;
+    case 'examPassAll': passAll(); break;
+    case 'docOpen': openDoc(id); break;
+    case 'docDel': if (await ask('Dieses Dokument auf allen Geräten löschen?', { ok: 'Löschen', danger: true })) { db.docs = db.docs.filter(x => x.id !== id); save(); render(); } break;
+    case 'cfSave': saveCfg(); break;
+    case 'viewerClose': closeViewer(); break;
+    case 'viewerZoom': zoomViewer(+b.dataset.z); break;
     case 'waitNew': waitDialog(); break;
     case 'waitEdit': waitDialog(id); break;
     case 'waitFill': fillDialog(id); break;
@@ -1335,6 +1699,11 @@ document.addEventListener('change', e => {
   if (t.id === 'memShow') { ui.memShow = t.value; render(); }
   if (t.id === 'memCourse') { ui.memCourse = t.value; render(); }
   if (t.id === 'waitCourse') { ui.waitCourse = t.value; render(); }
+  if (t.id === 'examCourse') { ui.examCourse = t.value; render(); }
+  if (t.id === 'examFilter') { ui.examFilter = t.value; render(); }
+  if (t.id === 'examSel') { ui.examId = t.value; render(); }
+  if (t.id === 'examFile' && t.files[0]) { importExamList(t.files[0]); t.value = ''; }
+  if (t.id === 'docFile' && t.files[0]) { addDoc(t.files[0]); t.value = ''; }
   if (t.id === 'repFrom' || t.id === 'repTo') { if (t.value) { ui[t.id] = t.value; ui.repPreset = ''; render(); } }
   if (t.id === 'repCourse') { ui.repCourse = t.value; render(); }
   if (t.id === 'csvFile' && t.files.length) { importFiles([...t.files]); t.value = ''; }
@@ -1358,7 +1727,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v15'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v16'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {

@@ -83,6 +83,15 @@ table{border-collapse:collapse;width:100%;background:var(--card);border-radius:1
 th,td{padding:9px 10px;border-bottom:1px solid #e8eaed;text-align:left;vertical-align:top}
 th{background:#f5f6f8;font-size:12px;color:#888;font-weight:700;text-transform:uppercase;letter-spacing:.04em;white-space:nowrap}
 td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
+/* Gürtel als kleiner Farbbalken (Spitze/Streifen per Verlauf) */
+.belt{display:inline-block;width:46px;height:12px;border-radius:3px;border:1px solid rgba(0,0,0,.35);vertical-align:middle;flex:none}
+.beltname{margin-left:6px;vertical-align:middle;font-size:14px}
+.p .pbody .belt{display:block;width:52px;height:10px;margin-bottom:6px}
+/* PDF-Betrachter im Vollbild */
+#viewer{position:fixed;inset:0;z-index:30;background:#3a3f47;display:flex;flex-direction:column}
+#viewer .vbar{display:flex;gap:8px;align-items:center;padding:10px 14px;padding-top:max(10px,env(safe-area-inset-top));background:#fff;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+#viewer .vpages{flex:1;overflow:auto;padding:12px;display:flex;flex-direction:column;align-items:center;gap:12px;-webkit-overflow-scrolling:touch}
+#viewer canvas{background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.4);max-width:none}
 td.grp{background:#f5f6f8;font-size:12px;font-weight:700;color:#888;text-transform:uppercase;letter-spacing:.04em;padding:6px 10px}
 .tw{overflow-x:auto;margin-bottom:12px;border:1px solid #e8eaed;border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.05)}
 .tag{display:inline-block;border-radius:10px;padding:2px 9px;font-size:12px;font-weight:700;background:var(--pri2);color:var(--pri);margin:1px 2px 1px 0}
@@ -104,7 +113,10 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:14px;color:var(--mu
 label.f input,label.f select,label.f textarea{color:var(--ink);font-size:16px}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .acts{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:6px}
-#syncState{grid-area:sync;justify-self:end;white-space:nowrap;min-height:40px;border:0;border-radius:999px;padding:8px 14px;font-size:14px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:8px;background:var(--soft);color:#555}
+.hright{grid-area:sync;justify-self:end;display:flex;align-items:center;gap:8px}
+#gear{width:46px;height:46px;border-radius:10px;border:2px solid transparent;background:var(--soft);color:#555;display:grid;place-items:center;cursor:pointer;padding:0}
+#gear.on{background:var(--pri2);border-color:var(--pri);color:var(--pri)}
+#syncState{white-space:nowrap;min-height:40px;border:0;border-radius:999px;padding:8px 14px;font-size:14px;font-weight:600;cursor:pointer;display:flex;align-items:center;gap:8px;background:var(--soft);color:#555}
 #syncState::before{content:"";width:10px;height:10px;border-radius:50%;background:#999}
 #syncState.ok{background:var(--ok2);color:var(--ok)}#syncState.ok::before{background:var(--ok)}
 #syncState.busy{background:var(--pri2);color:var(--pri)}#syncState.busy::before{background:var(--pri)}
@@ -124,10 +136,13 @@ label.f input,label.f select,label.f textarea{color:var(--ink);font-size:16px}
     <button data-tab="mem">Mitglieder</button>
     <button data-tab="crs">Kurse</button>
     <button data-tab="wait">Warteliste</button>
+    <button data-tab="exam">Prüfungen</button>
     <button data-tab="rep">Auswertung</button>
-    <button data-tab="dat">Daten</button>
   </nav>
-  <button id="syncState" data-act="syncNow" hidden></button>
+  <div class="hright">
+    <button id="syncState" data-act="syncNow" hidden></button>
+    <button id="gear" data-act="go" data-tab="dat" aria-label="Einstellungen" title="Einstellungen"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M19.4 13a7.7 7.7 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.3h-4l-.4 2.6a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.7 7.7 0 0 0 0 2l-2.2 1.6 2 3.5 2.5-1c.5.4 1.1.7 1.7 1l.4 2.6h4l.4-2.6c.6-.3 1.2-.6 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z" transform="translate(-1 0)"/></svg></button>
+  </div>
 </header>
 <main id="view"></main>
 <dialog id="dlg"><form method="dialog" id="dlgForm"></form></dialog>

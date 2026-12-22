@@ -45,6 +45,8 @@ STATIC = {
     '/logo.png': ('logo.png', 'image/png'),
     '/icon-192.png': ('icon-192.png', 'image/png'),
     '/icon-512.png': ('icon-512.png', 'image/png'),
+    '/vendor/pdfjs/pdf.min.mjs': ('vendor/pdfjs/pdf.min.mjs', 'text/javascript; charset=utf-8'),
+    '/vendor/pdfjs/pdf.worker.min.mjs': ('vendor/pdfjs/pdf.worker.min.mjs', 'text/javascript; charset=utf-8'),
 }
 
 ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'

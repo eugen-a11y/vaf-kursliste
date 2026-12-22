@@ -28,7 +28,7 @@ Das Fenster muss offen bleiben, solange abgeglichen werden soll.
 
 ## Einrichtung am Tablet (einmalig)
 1. In **Chrome** die App-Adresse öffnen und **⋮ → Zum Startbildschirm hinzufügen**.
-2. Beim ersten Start stehen erfundene Beispieldaten drin. Unter **Daten → Abgleich mit dem Rechner** Adresse und Zugangscode vom Rechner eingeben und **Verbinden** tippen. Die Beispieldaten werden dabei durch die Daten vom Rechner ersetzt.
+2. Beim ersten Start stehen erfundene Beispieldaten drin. Unter **Einstellungen (Zahnrad oben rechts) → Abgleich mit dem Rechner** Adresse und Zugangscode vom Rechner eingeben und **Verbinden** tippen. Die Beispieldaten werden dabei durch die Daten vom Rechner ersetzt.
 3. Fragt Chrome, ob die Seite auf **Geräte im lokalen Netzwerk** zugreifen darf: **Zulassen**.
 
 ### Falls das Tablet den Rechner nicht erreicht
@@ -38,7 +38,17 @@ Das Fenster muss offen bleiben, solange abgeglichen werden soll.
 
 ## Hinweise
 - Im WLAN werden Daten und Zugangscode **unverschlüsselt** (http) übertragen. Im eigenen, per WPA2/WPA3 geschützten WLAN ist das vertretbar. In einem offenen Gäste-WLAN lieber Tailscale verwenden.
-- **Ohne Server** funktioniert die App weiter wie bisher, nur auf dem einen Gerät. Sicherung dann über **Daten → Sicherung herunterladen**.
+- **Ohne Server** funktioniert die App weiter wie bisher, nur auf dem einen Gerät. Sicherung dann über **Einstellungen (Zahnrad oben rechts) → Sicherung herunterladen**.
+
+## Gürtelprüfungen (z. B. Ju-Jutsu)
+- Unter **Kurse → Bearbeiten** „Kurs mit Gürtelprüfungen“ anhaken. Dann gibt es für dessen Mitglieder **Gurt, Gurtlänge, Pass und letzte Prüfung** (im Mitglied unter „Gürtel und Prüfung“), und die Abhak-Kacheln zeigen den Gurt als Farbbalken.
+- Gurtfolge nach dem Prüfungsprogramm: Weiß → Gelbe Spitze → Gelber Streifen → Gelb (5. Kyu) → Orange Spitze → Oranger Streifen → Orange (4. Kyu) → Grüner Streifen → Grün (3. Kyu) → Blau → Braun → Schwarz. Kürzel aus der Prüfungsliste: WG Spitze, WG, G, GO Spitze, GO, O, OG.
+- Tab **Prüfungen**, Teil **Prüflinge**: Gurt, nächster Gurt, letzte Prüfung, Anwesenheit seitdem, zuletzt da und Status („bereit“, „ab …“, „nur x % Training“, „letzte Prüfung fehlt“). Filter nach Kurs, „nur bereite“ und „länger nicht da“. Regeln unter Einstellungen (Standard: 6 Monate, 60 %, Hinweis nach 4 Wochen).
+- Teil **Prüfung**: Prüfungstermin anlegen, Prüflinge anmelden (oder die bisherige **Prüfungsliste aus Excel importieren**), Gruppe, Ziel-Gurt, Gurtlänge, Pass, bezahlt, Status (grün in der Excel = ok) und Ergebnis. Die **Gurtbestellung** zählt Ziel-Gurte je Länge. Export im Aufbau der Excel-Liste.
+- Ergebnis **bestanden** trägt den neuen Gurt und das Prüfungsdatum beim Mitglied ein. Erster Schritt mit der alten Liste: Prüfung mit dem echten Datum anlegen, Liste importieren, „Alle mit Status ok als bestanden eintragen“. Damit sind Gurte und letzte Prüfung für alle gesetzt.
+
+## Dokumente
+Unter **Einstellungen → Dokumente** PDFs hochladen, z. B. das Prüfungsprogramm. Sie werden über den Rechner auf alle Geräte verteilt, sind offline lesbar und liegen **nicht** im Internet. Im Tab Prüfungen gibt es dafür einen eigenen Knopf. Angezeigt wird mit pdf.js (Ordner `vendor/pdfjs`, Apache-2.0-Lizenz).
 
 ## Kurse sortieren
 Kurse haben ein optionales Feld **Gruppe** (z. B. „Mini KiSS“, „Erwachsene“). Sortiert wird überall nach Gruppe, dann nach Name. Zahlen im Namen werden richtig sortiert („MK 2“ vor „MK 10“). Gruppen stehen alphabetisch; für eine eigene Reihenfolge eine Zahl voranstellen („1 Kinder“, „2 Erwachsene“).
@@ -58,7 +68,7 @@ Notizen zu Mitgliedern stehen gelb auf den Abhak-Kacheln. **Lange drücken** (am
 - Altersgrenzen: Kinder über „Alter bis“ werden rot markiert, unter „Alter von“ orange.
 
 ## Excel-Import
-In der App unter **Daten → Excel-Datei wählen** einfach die **.xlsx-Datei** auswählen. Jedes Tabellenblatt wird als ein Kurs erkannt. Ein Dialog zeigt alle Blätter, dort Haken setzen und Kursnamen prüfen. Ausgeblendete Blätter werden übersprungen. Alte `.xls`-Dateien vorher in Excel als `.xlsx` speichern. CSV-Dateien gehen weiterhin.
+In der App unter **Einstellungen (Zahnrad oben rechts) → Excel-Datei wählen** einfach die **.xlsx-Datei** auswählen. Jedes Tabellenblatt wird als ein Kurs erkannt. Ein Dialog zeigt alle Blätter, dort Haken setzen und Kursnamen prüfen. Ausgeblendete Blätter werden übersprungen. Alte `.xls`-Dateien vorher in Excel als `.xlsx` speichern. CSV-Dateien gehen weiterhin.
 
 - Erkannt werden **Name/Nachname** (Pflicht), Vorname, E-Mail, Telefon, Geburtsdatum (z. B. „Geb. Datum“), Eintritt, Austritt, Notizen und optional eine Spalte Kurs.
 - Die Kopfzeile darf weiter unten stehen. Der Text darüber, z. B. „Mini KiSS 1 ab 2j Mittwoch“, wird als Kursname vorgeschlagen. Wochentag, Uhrzeit und Mindestalter werden daraus übernommen.
