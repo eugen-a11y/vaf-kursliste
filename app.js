@@ -965,17 +965,15 @@ function viewExam() {
   h += `<h3>Prüflinge (${ms.length}) <span class="muted" style="font-weight:400;font-size:14px">· bereit ${cnt('ready')} · noch warten ${cnt('wait')} · zu wenig Training ${cnt('train')} · länger nicht da ${infos.filter(x => x.i.away).length}</span></h3>
   <p class="muted" style="margin:-4px 0 8px">Bereit = mind. ${cf.readyMonths} Monate seit der letzten Prüfung und mind. ${cf.readyPct} % Anwesenheit seitdem. Ändern unter Einstellungen.</p>`;
   if (!shown.length) h += `<div class="empty">Keine passenden Prüflinge.</div>`;
-  else h += `<div class="tw"><table><thead><tr><th>Name</th><th>Alter</th><th>Gurt</th><th>Nächster</th><th>Letzte Prüfung</th><th class="n">Training seitdem</th><th>Zuletzt da</th><th>Status</th><th class="n">Gurt&shy;länge</th><th>Pass</th><th class="noprint"></th></tr></thead><tbody>
+  else h += `<div class="tw"><table class="exl"><thead><tr><th>Name</th><th>Gurt → nächster</th><th>Letzte Prüfung</th><th>Training seitdem</th><th>Status</th><th>Länge / Pass</th><th class="noprint"></th></tr></thead><tbody>
     ${shown.map(({ m, i }) => { const en = entryOf(m.id); return `<tr>
-      <td><b>${esc(firstLast(m))}</b></td><td>${age(m.birthDate) ?? '–'}</td>
-      <td style="white-space:nowrap">${m.grade ? beltHtml(m.grade, true) : '<span class="muted">–</span>'}</td>
-      <td style="white-space:nowrap">${i.next ? beltHtml(i.next, true) : '–'}</td>
+      <td><b>${esc(firstLast(m))}</b>${age(m.birthDate) != null ? `<br><span class="muted">${age(m.birthDate)} J.</span>` : ''}</td>
+      <td style="white-space:nowrap">${m.grade ? beltHtml(m.grade, true) : '<span class="muted">kein Gurt</span>'}${i.next ? `<br><span class="muted">→</span> ${beltHtml(i.next, true)}` : ''}</td>
       <td>${i.last ? `${fmt(i.last)}<br><span class="muted">vor ${Math.max(0, Math.round(daysBetween(i.last, today()) / 30.4))} Mon.</span>` : '<span class="tag warn">fehlt</span>'}</td>
-      <td class="n">${i.exp ? `${i.pct} %<br><span class="muted">${i.a} von ${i.exp}</span>` : '–'}</td>
-      <td>${i.lastSeen ? fmt(i.lastSeen) : '–'}${i.away ? `<br><span class="tag warn">${i.lastSeen ? 'seit ' + Math.floor(daysBetween(i.lastSeen, today()) / 7) + ' Wochen nicht da' : 'nie da'}</span>` : ''}</td>
-      <td><span class="tag ${i.state === 'ready' ? 'ok' : i.state === 'wait' ? '' : i.state === 'max' ? '' : 'warn'}">${esc(i.label)}</span></td>
-      <td class="n">${m.beltLength || '–'}</td><td>${m.hasPass ? '✓' : '<span class="tag warn">fehlt</span>'}</td>
-      <td class="noprint" style="white-space:nowrap">${ex && i.next ? (en ? `<button class="btn sm" data-act="entryEdit" data-id="${en.id}">angemeldet</button>` : `<button class="btn sm ${i.state === 'ready' ? 'pri' : ''}" data-act="examReg" data-id="${m.id}">Anmelden</button>`) : ''}
+      <td>${i.exp ? `<b>${i.pct} %</b> <span class="muted">(${i.a} von ${i.exp})</span>` : '–'}<br><span class="muted">zuletzt ${i.lastSeen ? fmt(i.lastSeen) : '–'}</span>${i.away ? `<br><span class="tag warn">${i.lastSeen ? 'seit ' + Math.floor(daysBetween(i.lastSeen, today()) / 7) + ' Wochen nicht da' : 'nie da'}</span>` : ''}</td>
+      <td><span class="tag ${i.state === 'ready' ? 'ok' : i.state === 'wait' || i.state === 'max' ? '' : 'warn'}">${esc(i.label)}</span></td>
+      <td style="white-space:nowrap">${m.beltLength ? m.beltLength + ' cm' : '<span class="muted">– cm</span>'}<br>${m.hasPass ? '<span class="muted">Pass ✓</span>' : '<span class="tag warn">Pass fehlt</span>'}</td>
+      <td class="noprint" style="white-space:nowrap;text-align:right">${ex && i.next ? (en ? `<button class="btn sm" data-act="entryEdit" data-id="${en.id}">angemeldet</button>` : `<button class="btn sm ${i.state === 'ready' ? 'pri' : ''}" data-act="examReg" data-id="${m.id}">Anmelden</button>`) : ''}
         <button class="btn sm" data-act="examMem" data-id="${m.id}">Gurt…</button></td></tr>`; }).join('')}
     </tbody></table></div>`;
   // Prüfung
@@ -1810,7 +1808,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v17'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v18'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
