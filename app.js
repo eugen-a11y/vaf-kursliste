@@ -225,6 +225,9 @@ const course = id => db.courses.find(c => c.id === id);
 const member = id => db.members.find(m => m.id === id);
 const fullName = m => [m.lastName, m.firstName].filter(Boolean).join(', ');
 const byName = (a, b) => fullName(a).localeCompare(fullName(b), 'de');
+// Anwesenheitsliste: „Vorname Nachname“, sortiert nach Vorname
+const firstLast = m => [m.firstName, m.lastName].filter(Boolean).join(' ');
+const byFirst = (a, b) => firstLast(a).localeCompare(firstLast(b), 'de');
 const memberActive = (m, d) => (!m.joined || m.joined <= d) && (!m.left || d <= m.left);
 const enrActive = (e, d) => e.from <= d && (!e.to || d <= e.to);
 const inRange = (d, s, e) => !!d && d >= s && d <= e;
@@ -395,9 +398,9 @@ function viewAtt() {
 
   const s = findSession(c.id, ui.attDate);
   const att = s ? s.att : {};
-  const list = roster(c.id, ui.attDate);
+  const list = roster(c.id, ui.attDate).sort(byFirst);
   const ids = new Set(list.map(m => m.id));
-  const extra = Object.keys(att).map(member).filter(m => m && !ids.has(m.id)).sort(byName);
+  const extra = Object.keys(att).map(member).filter(m => m && !ids.has(m.id)).sort(byFirst);
   if (c.day !== '' && c.day != null && +c.day !== wd) h += `<div class="note">${esc(c.name)} findet normalerweise ${DAYS[c.day]}s statt.</div>`;
   const nA = Object.values(att).filter(v => v === 'a').length, nE = Object.values(att).filter(v => v === 'e').length;
   h += `<div class="bar"><span class="sum grow">Anwesend <b>${nA}</b> von ${list.length}${nE ? ` · entschuldigt <b>${nE}</b>` : ''}${extra.length ? ` · Gäste <b>${extra.length}</b>` : ''}</span>
@@ -408,7 +411,7 @@ function viewAtt() {
   const card = (m, guest) => {
     const v = att[m.id] || '';
     return `<button class="p ${v}${m.note ? ' hasnote' : ''}" data-act="tick" data-id="${m.id}"><span class="box">${v === 'a' ? '✓' : v === 'e' ? 'E' : ''}</span>
-      <span class="pbody"><span class="nm">${esc(fullName(m))}</span><br><span class="sub">${[
+      <span class="pbody"><span class="nm">${esc(firstLast(m))}</span><br><span class="sub">${[
         ageNote(m, c, ui.attDate),
         guest ? 'Gast' : v === 'e' ? 'entschuldigt' : v === 'a' ? 'anwesend' : '',
         m.left ? 'gekündigt zum ' + fmt(m.left) : (() => { const e = db.enrollments.find(x => x.memberId === m.id && x.courseId === c.id && x.cancelledOn && enrActive(x, ui.attDate)); return e ? 'Kurs gekündigt zum ' + fmt(e.to) : ''; })()].filter(Boolean).join(' · ') || '&nbsp;'}</span>${m.note ? `<span class="pnote"><span>${esc(m.note)}</span></span>` : ''}</span></button>`;
