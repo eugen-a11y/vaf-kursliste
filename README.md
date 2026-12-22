@@ -47,6 +47,9 @@ Das Fenster muss offen bleiben, solange abgeglichen werden soll.
 - Teil **Prüfung**: Prüfungstermin anlegen, Prüflinge anmelden (oder die bisherige **Prüfungsliste aus Excel importieren**), Gruppe, Ziel-Gurt, Gurtlänge, Pass, bezahlt, Status (grün in der Excel = ok) und Ergebnis. Die **Gurtbestellung** zählt Ziel-Gurte je Länge. Export im Aufbau der Excel-Liste.
 - Ergebnis **bestanden** trägt den neuen Gurt und das Prüfungsdatum beim Mitglied ein. Erster Schritt mit der alten Liste: Prüfung mit dem echten Datum anlegen, Liste importieren, „Alle mit Status ok als bestanden eintragen“. Damit sind Gurte und letzte Prüfung für alle gesetzt.
 
+## Doppelte Einträge
+Unterscheidet sich die Schreibweise (z. B. „Ana Lilly Müller“ und „Ana-Lilly Mueller“), legt ein Import die Person neu an. Die Mitgliederliste zeigt dann oben **„Mögliche Doppelte“** (ähnlicher Name oder gleicher Geburtstag bei ähnlichem Vornamen; Zwillinge werden nicht gemeldet). **Prüfen → Zusammenführen** überträgt Kurse, Anwesenheiten, Prüfungsanmeldungen, Warteliste und fehlende Angaben auf einen Eintrag und löscht den anderen. **„Keine Doppelten“** blendet ein Paar dauerhaft aus. Über **Bearbeiten → Zusammenführen…** lassen sich auch nicht erkannte Paare von Hand zusammenführen.
+
 ## Dokumente
 Unter **Einstellungen → Dokumente** PDFs hochladen, z. B. das Prüfungsprogramm. Sie werden über den Rechner auf alle Geräte verteilt, sind offline lesbar und liegen **nicht** im Internet. Im Tab Prüfungen gibt es dafür einen eigenen Knopf. Angezeigt wird mit pdf.js (Ordner `vendor/pdfjs`, Apache-2.0-Lizenz).
 

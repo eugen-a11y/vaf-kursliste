@@ -470,7 +470,8 @@ function viewMem() {
     if (ui.memCourse && !currentEnrollments(m, d).some(e => e.courseId === ui.memCourse)) return false;
     return true;
   }).sort(byName);
-  let h = `<h2>Mitglieder</h2><div class="bar">
+  const dups = findDuplicates();
+  let h = `<h2>Mitglieder</h2>${dups.length ? `<div class="note"><b>Mögliche Doppelte (${dups.length}):</b> ${dups.slice(0, 8).map(([a, b]) => `<span style="white-space:nowrap">${esc(fullName(a))} ↔ ${esc(fullName(b))} <button class="btn sm" data-act="mergePair" data-a="${a.id}" data-b="${b.id}">Prüfen</button></span>`).join(' · ')}${dups.length > 8 ? ' …' : ''}</div>` : ''}<div class="bar">
     <input id="memQ" class="grow" placeholder="Suchen…" value="${esc(ui.memQ)}">
     <select id="memShow">${[['aktiv', 'Aktive + Gekündigte'], ['gek', 'Nur Gekündigte'], ['gast', 'Probetraining'], ['aus', 'Ausgetreten'], ['alle', 'Alle']].map(([k, l]) => `<option value="${k}" ${ui.memShow === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <select id="memCourse"><option value="">Alle Kurse</option>${activeCourses().map(c => `<option value="${c.id}" ${ui.memCourse === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
@@ -533,15 +534,17 @@ function memDialog(id) {
     </details>
     <label class="f">Notiz<textarea name="note" rows="2">${esc(m.note)}</textarea></label>
     ${hist.length ? `<div><b>Kurs-Verlauf</b><br>${hist.map(e => `<span class="tag">${esc(courseLabel(course(e.courseId)))}: ${fmt(e.from)} – ${e.to ? fmt(e.to) : 'heute'}</span>`).join(' ')}</div>` : ''}
-    <div class="acts">${id ? '<button class="btn bad" value="delete" formnovalidate>Löschen</button><span class="grow"></span>' : ''}
+    <div class="acts">${id ? '<button class="btn bad" value="delete" formnovalidate>Löschen</button><button class="btn" value="merge" formnovalidate>Zusammenführen…</button><span class="grow"></span>' : ''}
       <button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Speichern</button></div>`,
   async (d, act) => {
+    if (act === 'merge') { $('#dlg').close(); setTimeout(() => mergeDialog(id), 0); return false; }
     if (act === 'delete') {
       if (!(await ask(`${fullName(m)} endgültig löschen? Die Anwesenheiten dieser Person verschwinden auch aus den Auswertungen.\n\nFür normale Austritte stattdessen „Kündigen“ verwenden.`, { ok: 'Endgültig löschen', danger: true }))) return false;
       db.members = db.members.filter(x => x.id !== id);
       db.enrollments = db.enrollments.filter(e => e.memberId !== id);
       db.sessions.forEach(s => delete s.att[id]);
       db.waitlist = db.waitlist.filter(w => w.memberId !== id);
+      db.examentries = db.examentries.filter(e => e.memberId !== id);
       toast('Gelöscht'); return;
     }
     const fields = { firstName: d.firstName.trim(), lastName: d.lastName.trim(), phone: d.phone.trim(), email: d.email.trim(), birthDate: d.birthDate, joined: d.joined, note: d.note.trim(),
@@ -782,6 +785,85 @@ function fillDialog(wid, date) {
     Object.assign(w, { status: 'aufgenommen', doneOn: d.date, memberId: mm.id });
     toast(`${fullName(mm)} aufgenommen`);
   });
+}
+
+// ---------- Doppelte erkennen und zusammenführen ----------
+const normN = t => String(t || '').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').replace(/[^a-z]/g, '');
+function lev(a, b) { // Anzahl Tippfehler zwischen zwei Wörtern
+  if (Math.abs(a.length - b.length) > 2) return 9;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) { const cur = [i]; for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+  return prev[b.length];
+}
+const likeName = (x, y) => x && y && (x === y || (x.length > 2 && y.length > 2 && (x.startsWith(y) || y.startsWith(x))) || lev(x, y) <= 1);
+// Paare, die vermutlich dieselbe Person sind (ähnlicher Name, oder gleiches Geburtsdatum bei ähnlichem Vor- oder Nachnamen)
+function findDuplicates() {
+  const ms = db.members.filter(m => !m.guest), out = [];
+  const ign = new Set((db.settings.find(x => x.id === 'main') || {}).notDup || []);
+  for (let i = 0; i < ms.length; i++) for (let j = i + 1; j < ms.length; j++) {
+    const a = ms[i], b = ms[j];
+    const fa = normN(a.firstName), fb = normN(b.firstName), la = normN(a.lastName), lb = normN(b.lastName);
+    const sameBirth = a.birthDate && a.birthDate === b.birthDate, diffBirth = a.birthDate && b.birthDate && a.birthDate !== b.birthDate;
+    if (diffBirth) continue;
+    // Zwillinge (gleicher Nachname + Geburtstag, anderer Vorname) bewusst nicht melden
+    if ((likeName(la, lb) && likeName(fa, fb)) || (sameBirth && likeName(fa, fb)))
+      if (!ign.has([a.id, b.id].sort().join('|'))) out.push([a, b]);
+  }
+  return out;
+}
+function memSummary(m) {
+  const cs = currentEnrollments(m).map(e => courseLabel(course(e.courseId))).join(', ') || 'kein Kurs';
+  const att = db.sessions.filter(s => s.att[m.id] === 'a').length;
+  const ex = db.examentries.filter(e => e.memberId === m.id).length;
+  return `<b>${esc(fullName(m))}</b><br><span class="muted">${m.birthDate ? fmt(m.birthDate) + ' · ' : ''}${esc(cs)} · ${att}× anwesend${ex ? ` · ${ex} Prüfungsanmeldung${ex > 1 ? 'en' : ''}` : ''}${m.grade ? ' · ' + esc(gradeName(m.grade)) : ''}</span>`;
+}
+function mergeDialog(aId, bId) {
+  const a = member(aId); if (!a) return;
+  const others = db.members.filter(m => m.id !== aId).sort(byName);
+  openDialog(`<h2>Doppelte zusammenführen</h2>
+    <p class="muted" style="margin:0">Alles aus dem einen Eintrag (Kurse, Anwesenheiten, Prüfungsanmeldungen, Warteliste, fehlende Angaben) wird in den anderen übernommen. Danach wird der überflüssige Eintrag gelöscht.</p>
+    <div class="card" style="margin:0;padding:10px 12px">${memSummary(a)}</div>
+    ${bId ? `<div class="card" style="margin:0;padding:10px 12px">${memSummary(member(bId))}</div><input type="hidden" name="other" value="${bId}">`
+      : `<label class="f">Ist dieselbe Person wie<select name="other" required><option value="">– bitte wählen –</option>${others.map(m => `<option value="${m.id}">${esc(fullName(m))}${m.birthDate ? ' (' + fmt(m.birthDate) + ')' : ''}</option>`).join('')}</select></label>`}
+    <label class="f">Welcher Name ist richtig?<select name="keep"><option value="a">${esc(fullName(a))}</option><option value="b">${bId ? esc(fullName(member(bId))) : 'der ausgewählte Eintrag'}</option></select></label>
+    <div class="acts">${bId ? '<button class="btn" value="notdup" formnovalidate>Keine Doppelten</button><span class="grow"></span>' : ''}<button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Zusammenführen</button></div>`,
+  (d, act) => {
+    const other = d.other || bId;
+    if (act === 'notdup') {
+      let rec = db.settings.find(x => x.id === 'main'); if (!rec) { rec = { id: 'main' }; db.settings.push(rec); }
+      rec.notDup = [...(rec.notDup || []), [aId, other].sort().join('|')]; toast('Wird nicht mehr als doppelt angezeigt'); return;
+    }
+    if (!other) { say('Bitte den zweiten Eintrag wählen.'); return false; }
+    const [keep, drop] = d.keep === 'b' ? [member(other), a] : [a, member(other)];
+    mergeMembers(drop.id, keep.id);
+    toast(`Zusammengeführt: ${fullName(keep)}`);
+  });
+}
+function mergeMembers(srcId, dstId) {
+  const src = member(srcId), dst = member(dstId);
+  // Kurse: doppelte Kurszuordnungen vereinen (früherer Beginn, offenes Ende gewinnt)
+  for (const e of db.enrollments.filter(x => x.memberId === srcId)) {
+    const twin = db.enrollments.find(x => x.memberId === dstId && x.courseId === e.courseId && x.from <= (e.to || '9999') && (x.to || '9999') >= e.from);
+    const PH = '2000-01-01'; // Platzhalter aus dem Import (Beginn unbekannt) verdrängt nie ein echtes Datum
+    if (twin) { if (twin.from === PH || (e.from !== PH && e.from < twin.from)) twin.from = e.from; if (!e.to || (twin.to && e.to > twin.to)) { twin.to = e.to; if (!e.to) { delete twin.cancelledOn; delete twin.cancelReason; } } db.enrollments = db.enrollments.filter(x => x !== e); }
+    else e.memberId = dstId;
+  }
+  // Anwesenheit: Haken übernehmen, wo der andere Eintrag keinen hat
+  for (const s of db.sessions) if (s.att[srcId]) { if (!s.att[dstId] || s.att[srcId] === 'a') s.att[dstId] = s.att[srcId]; delete s.att[srcId]; }
+  db.waitlist.forEach(w => { if (w.memberId === srcId) w.memberId = dstId; });
+  for (const e of db.examentries.filter(x => x.memberId === srcId)) {
+    const twin = db.examentries.find(x => x.memberId === dstId && x.examId === e.examId);
+    if (twin) { for (const k of ['target', 'group', 'beltLength', 'result']) if (!twin[k] && e[k]) twin[k] = e[k]; twin.paid = twin.paid || e.paid; twin.ok = twin.ok || e.ok; db.examentries = db.examentries.filter(x => x !== e); }
+    else e.memberId = dstId;
+  }
+  // Angaben: Fehlendes ergänzen, Notizen zusammenfassen
+  for (const k of ['phone', 'email', 'birthDate', 'grade', 'beltLength', 'cancelledOn', 'cancelReason', 'left']) if (!dst[k] && src[k]) dst[k] = src[k];
+  if (src.hasPass) dst.hasPass = true;
+  if (src.lastExam && (!dst.lastExam || src.lastExam > dst.lastExam)) dst.lastExam = src.lastExam;
+  if (src.joined && (!dst.joined || src.joined < dst.joined)) dst.joined = src.joined;
+  if (src.note && src.note !== dst.note) dst.note = [dst.note, src.note].filter(Boolean).join(' · ');
+  if (dst.guest && !src.guest) dst.guest = false;
+  db.members = db.members.filter(x => x.id !== srcId);
 }
 
 // ---------- Gürtel und Prüfungen ----------
@@ -1612,6 +1694,7 @@ document.addEventListener('click', async e => {
     case 'memCancel': cancelDialog(id); break;
     case 'crsNew': crsDialog(); break;
     case 'crsEdit': crsDialog(id); break;
+    case 'mergePair': mergeDialog(b.dataset.a, b.dataset.b); break;
     case 'examNew': examDialog(); break;
     case 'examEdit': examDialog(ui.examId); break;
     case 'examReg': registerExam(id); break;
@@ -1727,7 +1810,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v16'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v17'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
