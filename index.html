@@ -94,6 +94,18 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums}
 #viewer canvas{background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.4);max-width:none}
 .exl td{padding:8px}
 .exl .tag{white-space:normal}
+/* Einklappbare Bereiche */
+details.sec{margin:14px 0}
+details.sec>summary{cursor:pointer;list-style:none;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;font-size:17px;font-weight:700;padding:10px 12px;background:#fff;border:1px solid #e8eaed;border-radius:10px}
+details.sec>summary::-webkit-details-marker{display:none}
+details.sec>summary::before{content:"▸";color:var(--pri);font-size:14px;transition:transform .15s}
+details.sec[open]>summary::before{transform:rotate(90deg)}
+details.sec[open]>summary{border-radius:10px 10px 0 0;border-bottom-color:transparent}
+details.sec .secbody{background:#fff;border:1px solid #e8eaed;border-top:0;border-radius:0 0 10px 10px;padding:10px 12px}
+details.sec .secbody .tw{box-shadow:none}
+details.sec .secsub{font-size:14px;font-weight:400}
+details.sec details.sec>summary{font-size:15px;background:#f5f6f8}
+#examSec{scroll-margin-top:150px}
 td.grp{background:#f5f6f8;font-size:12px;font-weight:700;color:#888;text-transform:uppercase;letter-spacing:.04em;padding:6px 10px}
 .tw{overflow-x:auto;margin-bottom:12px;border:1px solid #e8eaed;border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.05)}
 .tag{display:inline-block;border-radius:10px;padding:2px 9px;font-size:12px;font-weight:700;background:var(--pri2);color:var(--pri);margin:1px 2px 1px 0}

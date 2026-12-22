@@ -939,33 +939,43 @@ function examInfo(m) {
   else { state = 'ready'; label = 'bereit'; }
   return { last, readyOn, exp, a, pct, lastSeen, away, next, state, label };
 }
+// Ein-/ausgeklappte Bereiche merken (nur auf diesem Gerät)
+const SECKEY = KEY + '.bereiche';
+const secOpen = (k, dflt = true) => { try { const v = JSON.parse(localStorage.getItem(SECKEY) || '{}')[k]; return v == null ? dflt : v; } catch (e) { return dflt; } };
+document.addEventListener('toggle', e => {
+  const d = e.target; if (!d.matches || !d.matches('details[data-sec]')) return;
+  try { const o = JSON.parse(localStorage.getItem(SECKEY) || '{}'); o[d.dataset.sec] = d.open; localStorage.setItem(SECKEY, JSON.stringify(o)); } catch (err) { /* egal */ }
+}, true);
+const sec = (k, title, body, dflt = true) => `<details class="sec" data-sec="${k}" ${secOpen(k, dflt) ? 'open' : ''}><summary>${title}</summary><div class="secbody">${body}</div></details>`;
+
 function viewExam() {
   const ecs = examCourses();
   let h = `<h2>Prüfungen</h2>`;
   if (!ecs.length) return h + `<div class="empty">Noch kein Kurs mit Gürtelprüfungen.<br>Unter <b>Kurse → Bearbeiten</b> bei den Ju-Jutsu-Kursen „Kurs mit Gürtelprüfungen“ anhaken.<br><br><button class="btn pri" data-act="go" data-tab="crs">Zu den Kursen</button></div>`;
   const cf = cfg();
-  const docs = db.docs;
-  h += `<div class="bar">
-    <select id="examCourse"><option value="">Alle Prüfungskurse</option>${ecs.map(c => `<option value="${c.id}" ${ui.examCourse === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-    <select id="examFilter">${[['', 'Alle'], ['ready', 'Nur bereite'], ['notready', 'Noch nicht bereit'], ['away', 'Länger nicht da']].map(([k, l]) => `<option value="${k}" ${ui.examFilter === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
-    <span class="grow"></span>
-    ${docs.length ? docs.map(x => `<button class="btn" data-act="docOpen" data-id="${x.id}">${esc(x.name.replace(/\.pdf$/i, ''))}</button>`).join('') : '<button class="btn" data-act="go" data-tab="dat">Prüfungsprogramm hinzufügen</button>'}
-  </div>`;
-  // Prüfung auswählen
   const exs = [...db.exams].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  if (!ui.examId || !exam(ui.examId)) ui.examId = (exs.find(x => x.date >= today()) || exs[0] || {}).id || '';
+  if (ui.examId && !exam(ui.examId)) ui.examId = '';
   const ex = exam(ui.examId);
   const entries = ex ? db.examentries.filter(e => e.examId === ex.id && member(e.memberId)) : [];
   const entryOf = mid => entries.find(e => e.memberId === mid);
+  // Leiste: Prüfung wählen, neue Prüfung, Prüfungsprogramm
+  h += `<div class="bar">
+    <select id="examSel"><option value="">– Prüfung wählen –</option>${exs.map(x => `<option value="${x.id}" ${x.id === ui.examId ? 'selected' : ''}>${esc(x.name)} · ${fmt(x.date)}</option>`).join('')}</select>
+    ${ex ? '<button class="btn" data-act="examEdit">Bearbeiten</button>' : ''}<button class="btn pri" data-act="examNew">+ Neue Prüfung</button>
+    <span class="grow"></span>
+    ${db.docs.length ? db.docs.map(x => `<button class="btn" data-act="docOpen" data-id="${x.id}">${esc(x.name.replace(/\.pdf$/i, '').replace(/_/g, ' '))}</button>`).join('') : '<button class="btn" data-act="go" data-tab="dat">Prüfungsprogramm hinzufügen</button>'}
+  </div>`;
   // Prüflinge
   const ms = db.members.filter(m => !m.guest && currentEnrollments(m).some(e => (course(e.courseId) || {}).exams && (!ui.examCourse || e.courseId === ui.examCourse))).sort(byFirst);
   const infos = ms.map(m => ({ m, i: examInfo(m) }));
   const shown = infos.filter(({ i }) => !ui.examFilter || (ui.examFilter === 'ready' && i.state === 'ready') || (ui.examFilter === 'notready' && i.state !== 'ready') || (ui.examFilter === 'away' && i.away));
   const cnt = k => infos.filter(x => x.i.state === k).length;
-  h += `<h3>Prüflinge (${ms.length}) <span class="muted" style="font-weight:400;font-size:14px">· bereit ${cnt('ready')} · noch warten ${cnt('wait')} · zu wenig Training ${cnt('train')} · länger nicht da ${infos.filter(x => x.i.away).length}</span></h3>
-  <p class="muted" style="margin:-4px 0 8px">Bereit = mind. ${cf.readyMonths} Monate seit der letzten Prüfung und mind. ${cf.readyPct} % Anwesenheit seitdem. Ändern unter Einstellungen.</p>`;
-  if (!shown.length) h += `<div class="empty">Keine passenden Prüflinge.</div>`;
-  else h += `<div class="tw"><table class="exl"><thead><tr><th>Name</th><th>Gurt → nächster</th><th>Letzte Prüfung</th><th>Training seitdem</th><th>Status</th><th>Länge / Pass</th><th class="noprint"></th></tr></thead><tbody>
+  let pl = `<div class="bar">
+    <select id="examCourse"><option value="">Alle Prüfungskurse</option>${ecs.map(c => `<option value="${c.id}" ${ui.examCourse === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+    <select id="examFilter">${[['', 'Alle'], ['ready', 'Nur bereite'], ['notready', 'Noch nicht bereit'], ['away', 'Länger nicht da']].map(([k, l]) => `<option value="${k}" ${ui.examFilter === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <span class="muted">Bereit = mind. ${cf.readyMonths} Monate seit der letzten Prüfung und mind. ${cf.readyPct} % Anwesenheit seitdem.${ex ? '' : ' Zum Anmelden oben eine Prüfung wählen.'}</span></div>`;
+  if (!shown.length) pl += `<div class="empty">Keine passenden Prüflinge.</div>`;
+  else pl += `<div class="tw"><table class="exl"><thead><tr><th>Name</th><th>Gurt → nächster</th><th>Letzte Prüfung</th><th>Training seitdem</th><th>Status</th><th>Länge / Pass</th><th class="noprint"></th></tr></thead><tbody>
     ${shown.map(({ m, i }) => { const en = entryOf(m.id); return `<tr>
       <td><b>${esc(firstLast(m))}</b>${age(m.birthDate) != null ? `<br><span class="muted">${age(m.birthDate)} J.</span>` : ''}</td>
       <td style="white-space:nowrap">${m.grade ? beltHtml(m.grade, true) : '<span class="muted">kein Gurt</span>'}${i.next ? `<br><span class="muted">→</span> ${beltHtml(i.next, true)}` : ''}</td>
@@ -973,34 +983,35 @@ function viewExam() {
       <td>${i.exp ? `<b>${i.pct} %</b> <span class="muted">(${i.a} von ${i.exp})</span>` : '–'}<br><span class="muted">zuletzt ${i.lastSeen ? fmt(i.lastSeen) : '–'}</span>${i.away ? `<br><span class="tag warn">${i.lastSeen ? 'seit ' + Math.floor(daysBetween(i.lastSeen, today()) / 7) + ' Wochen nicht da' : 'nie da'}</span>` : ''}</td>
       <td><span class="tag ${i.state === 'ready' ? 'ok' : i.state === 'wait' || i.state === 'max' ? '' : 'warn'}">${esc(i.label)}</span></td>
       <td style="white-space:nowrap">${m.beltLength ? m.beltLength + ' cm' : '<span class="muted">– cm</span>'}<br>${m.hasPass ? '<span class="muted">Pass ✓</span>' : '<span class="tag warn">Pass fehlt</span>'}</td>
-      <td class="noprint" style="white-space:nowrap;text-align:right">${ex && i.next ? (en ? `<button class="btn sm" data-act="entryEdit" data-id="${en.id}">angemeldet</button>` : `<button class="btn sm ${i.state === 'ready' ? 'pri' : ''}" data-act="examReg" data-id="${m.id}">Anmelden</button>`) : ''}
-        <button class="btn sm" data-act="examMem" data-id="${m.id}">Gurt…</button></td></tr>`; }).join('')}
+      <td class="noprint" style="white-space:nowrap;text-align:right">${ex && i.next ? (en ? `<button class="btn sm" data-act="entryEdit" data-id="${en.id}" title="Anmeldung bearbeiten">Angemeldet ✓</button>` : `<button class="btn sm ${i.state === 'ready' ? 'pri' : ''}" data-act="examReg" data-id="${m.id}">Anmelden</button>`) : ''}
+        <button class="btn sm" data-act="examMem" data-id="${m.id}">Gurt ändern</button></td></tr>`; }).join('')}
     </tbody></table></div>`;
-  // Prüfung
-  h += `<h3>Prüfung</h3><div class="bar">
-    ${exs.length ? `<select id="examSel">${exs.map(x => `<option value="${x.id}" ${x.id === ui.examId ? 'selected' : ''}>${esc(x.name)} · ${fmt(x.date)}</option>`).join('')}</select><button class="btn" data-act="examEdit">Bearbeiten</button>` : ''}
-    <button class="btn pri" data-act="examNew">+ Neue Prüfung</button>
-    ${ex ? `<span class="grow"></span><label class="btn">Prüfungsliste importieren<input type="file" accept=".xlsx,.csv" id="examFile" hidden></label><button class="btn" data-act="examExport">Als Excel-Liste (CSV)</button>` : ''}</div>`;
-  if (!ex) return h + `<p class="muted">Lege eine Prüfung an, um Prüflinge anzumelden.</p>`;
+  h += sec('pl', `Prüflinge (${ms.length}) <span class="muted secsub">bereit ${cnt('ready')} · noch warten ${cnt('wait')} · zu wenig Training ${cnt('train')} · länger nicht da ${infos.filter(x => x.i.away).length}</span>`, pl);
+  // Gewählte Prüfung: erst Zusammenfassung und Knöpfe, dann Teilnehmer, ganz unten die Gurtbestellung
+  if (!ex) return h + (exs.length ? '' : `<p class="muted">Noch keine Prüfung angelegt. Oben „+ Neue Prüfung“.</p>`);
   const sorted = [...entries].sort((a, b) => (a.group || '9').localeCompare(b.group || '9', 'de', { numeric: true }) || byFirst(member(a.memberId), member(b.memberId)));
   const nOk = entries.filter(e => e.ok).length, nPaid = entries.filter(e => e.paid).length, noPass = entries.filter(e => !member(e.memberId).hasPass).length;
-  h += `<p style="margin:0 0 8px">${ex.note ? esc(ex.note) + ' · ' : ''}<b>${entries.length}</b> angemeldet · Status ok <b>${nOk}</b> · bezahlt <b>${nPaid}</b>${noPass ? ` · <span class="tag warn">${noPass} ohne Pass</span>` : ''}</p>`;
-  if (entries.length) {
-    // Gurtbestellung: Ziel-Gurt × Länge
-    const lens = [...new Set(entries.map(e => e.beltLength || member(e.memberId).beltLength || 0))].sort((a, b) => a - b);
-    const tg = GRADES.filter(g => entries.some(e => e.target === g.k));
-    h += `<details open><summary class="muted" style="cursor:pointer">Gurtbestellung (Ziel-Gurt × Länge)</summary><div class="tw" style="margin-top:6px"><table><thead><tr><th>Ziel-Gurt</th>${lens.map(l => `<th class="n">${l ? l + ' cm' : 'ohne Länge'}</th>`).join('')}<th class="n">Summe</th></tr></thead><tbody>
-      ${tg.map(g => { const es = entries.filter(e => e.target === g.k); return `<tr><td style="white-space:nowrap">${beltHtml(g.k, true)}</td>${lens.map(l => `<td class="n">${es.filter(e => (e.beltLength || member(e.memberId).beltLength || 0) === l).length || ''}</td>`).join('')}<td class="n"><b>${es.length}</b></td></tr>`; }).join('')}
-    </tbody></table></div></details>
-    <div class="tw"><table><thead><tr><th class="n">Gr.</th><th>Name</th><th>Alter</th><th>Ziel-Gurt</th><th class="n">Länge</th><th>Pass</th><th>Bezahlt</th><th>Status</th><th>Ergebnis</th><th class="noprint"></th></tr></thead><tbody>
+  const open = entries.filter(e => e.ok && !e.result).length;
+  let pr = `<p style="margin:0 0 8px">${ex.note ? esc(ex.note) + ' · ' : ''}<b>${entries.length}</b> angemeldet · Status ok <b>${nOk}</b> · bezahlt <b>${nPaid}</b>${noPass ? ` · <span class="tag warn">${noPass} ohne Pass</span>` : ''}</p>
+    <div class="bar">${ex.date <= today() && open ? `<button class="btn pri" data-act="examPassAll">Alle ${open} mit Status ok als bestanden eintragen</button>` : ex.date > today() && entries.length ? `<span class="muted">Ergebnisse lassen sich ab dem Prüfungstag (${fmt(ex.date)}) eintragen.</span>` : ''}
+      <span class="grow"></span><label class="btn">Prüfungsliste importieren<input type="file" accept=".xlsx,.csv" id="examFile" hidden></label><button class="btn" data-act="examExport">Als Excel-Liste (CSV)</button></div>`;
+  if (!entries.length) pr += `<p class="muted">Noch niemand angemeldet. In „Prüflinge“ auf „Anmelden“ tippen oder die Prüfungsliste importieren.</p>`;
+  else {
+    pr += `<div class="tw"><table><thead><tr><th class="n">Gr.</th><th>Name</th><th>Alter</th><th>Ziel-Gurt</th><th class="n">Länge</th><th>Pass</th><th>Bezahlt</th><th>Status</th><th>Ergebnis</th><th class="noprint"></th></tr></thead><tbody>
       ${sorted.map(e => { const m = member(e.memberId); return `<tr><td class="n">${esc(e.group || '')}</td><td><b>${esc(firstLast(m))}</b></td><td>${age(m.birthDate) ?? '–'}</td>
         <td style="white-space:nowrap">${grade(e.target) ? beltHtml(e.target, true) : `<span class="tag warn">${esc(e.target || '–')}</span>`}</td><td class="n">${e.beltLength || m.beltLength || '–'}</td>
         <td>${m.hasPass ? '✓' : '<span class="tag warn">fehlt</span>'}</td><td>${e.paid ? '✓' : '<span class="tag warn">offen</span>'}</td><td>${e.ok ? '<span class="tag ok">ok</span>' : '<span class="tag">offen</span>'}</td>
         <td>${e.result === 'bestanden' ? '<span class="tag ok">bestanden</span>' : e.result ? `<span class="tag bad">${esc(e.result)}</span>` : '–'}</td>
         <td class="noprint"><button class="btn sm" data-act="entryEdit" data-id="${e.id}">Bearbeiten</button></td></tr>`; }).join('')}
-    </tbody></table></div>
-    ${ex.date <= today() && entries.some(e => !e.result) ? `<div class="bar"><button class="btn" data-act="examPassAll">Alle mit Status ok als bestanden eintragen</button></div>` : ''}`;
+    </tbody></table></div>`;
+    // Gurtbestellung: Ziel-Gurt × Länge
+    const lens = [...new Set(entries.map(e => e.beltLength || member(e.memberId).beltLength || 0))].sort((a, b) => a - b);
+    const tg = GRADES.filter(g => entries.some(e => e.target === g.k));
+    pr += sec('order', 'Gurtbestellung (Ziel-Gurt × Länge)', `<div class="tw"><table><thead><tr><th>Ziel-Gurt</th>${lens.map(l => `<th class="n">${l ? l + ' cm' : 'ohne Länge'}</th>`).join('')}<th class="n">Summe</th></tr></thead><tbody>
+      ${tg.map(g => { const es = entries.filter(e => e.target === g.k); return `<tr><td style="white-space:nowrap">${beltHtml(g.k, true)}</td>${lens.map(l => `<td class="n">${es.filter(e => (e.beltLength || member(e.memberId).beltLength || 0) === l).length || ''}</td>`).join('')}<td class="n"><b>${es.length}</b></td></tr>`; }).join('')}
+    </tbody></table></div>`);
   }
+  h += `<div id="examSec">${sec('ex', `Prüfung: ${esc(ex.name)} · ${fmt(ex.date)}`, pr)}</div>`;
   return h;
 }
 function examDialog(id) {
@@ -1782,7 +1793,12 @@ document.addEventListener('change', e => {
   if (t.id === 'waitCourse') { ui.waitCourse = t.value; render(); }
   if (t.id === 'examCourse') { ui.examCourse = t.value; render(); }
   if (t.id === 'examFilter') { ui.examFilter = t.value; render(); }
-  if (t.id === 'examSel') { ui.examId = t.value; render(); }
+  if (t.id === 'examSel') {
+    ui.examId = t.value;
+    if (t.value) { try { const o = JSON.parse(localStorage.getItem(SECKEY) || '{}'); o.ex = true; localStorage.setItem(SECKEY, JSON.stringify(o)); } catch (err) { /* egal */ } }
+    render();
+    if (t.value) setTimeout(() => { const el = $('#examSec'); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 50);
+  }
   if (t.id === 'examFile' && t.files[0]) { importExamList(t.files[0]); t.value = ''; }
   if (t.id === 'docFile' && t.files[0]) { addDoc(t.files[0]); t.value = ''; }
   if (t.id === 'repFrom' || t.id === 'repTo') { if (t.value) { ui[t.id] = t.value; ui.repPreset = ''; render(); } }
@@ -1808,7 +1824,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v18'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v20'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
