@@ -428,7 +428,7 @@ function viewAtt() {
   const card = (m, guest) => {
     const v = att[m.id] || '';
     return `<button class="p ${v}${m.note ? ' hasnote' : ''}" data-act="tick" data-id="${m.id}"><span class="box">${v === 'a' ? '✓' : v === 'e' ? 'E' : ''}</span>
-      <span class="pbody">${c.exams && m.grade ? beltHtml(m.grade) : ''}<span class="nm">${esc(firstLast(m))}</span><br><span class="sub">${[
+      <span class="pbody">${c.exams && gradeOf(m) ? beltHtml(gradeOf(m)) : ''}<span class="nm">${esc(firstLast(m))}</span><br><span class="sub">${[
         ageNote(m, c, ui.attDate),
         guest ? 'Gast' : v === 'e' ? 'entschuldigt' : v === 'a' ? 'anwesend' : '',
         m.left ? 'gekündigt zum ' + fmt(m.left) : (() => { const e = db.enrollments.find(x => x.memberId === m.id && x.courseId === c.id && x.cancelledOn && enrActive(x, ui.attDate)); return e ? 'Kurs gekündigt zum ' + fmt(e.to) : ''; })()].filter(Boolean).join(' · ') || '&nbsp;'}</span>${m.note ? `<span class="pnote"><span>${esc(m.note)}</span></span>` : ''}</span></button>`;
@@ -527,7 +527,7 @@ function memDialog(id) {
     <label class="f">Eintritt<input name="joined" type="date" value="${m.joined || ''}"></label></div>
     ${id ? '' : `<label class="f">Kurs<select name="courseId">${courseOptions('', true)}</select></label>`}
     <details ${m.grade || (id && inExamCourse(m)) ? 'open' : ''}><summary class="muted" style="cursor:pointer;margin-bottom:8px">Gürtel und Prüfung (z. B. Ju-Jutsu)</summary>
-      <div class="row"><label class="f">Aktueller Gurt<select name="grade"><option value="">–</option>${GRADES.map(g => `<option value="${g.k}" ${m.grade === g.k ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
+      <div class="row"><label class="f">Aktueller Gurt<select name="grade"><option value="">–</option>${GRADES.map(g => `<option value="${g.k}" ${(m.grade || (id && inExamCourse(m) ? 'weiss' : '')) === g.k ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
       <label class="f">Letzte Prüfung am<input name="lastExam" type="date" value="${m.lastExam || ''}"></label></div>
       <div class="row"><label class="f">Gurtlänge (cm)<input name="beltLength" type="number" min="100" max="400" step="10" inputmode="numeric" value="${m.beltLength || ''}"></label>
       <label style="display:flex;align-items:center;gap:8px;margin-top:20px"><input type="checkbox" name="hasPass" ${m.hasPass ? 'checked' : ''} style="min-height:auto;width:22px;height:22px"> besitzt einen Pass</label></div>
@@ -911,14 +911,22 @@ const daysBetween = (a, b) => Math.round((new Date(b + 'T12:00') - new Date(a + 
 const examCourses = () => activeCourses().filter(c => c.exams);
 const exam = id => db.exams.find(x => x.id === id);
 const inExamCourse = m => currentEnrollments(m).some(e => (course(e.courseId) || {}).exams);
+// Wer in einem Prüfungskurs ist und keinen Gurt eingetragen hat, trägt Weiß (erster Gurt, ohne Prüfung)
+const gradeOf = m => m.grade || (inExamCourse(m) ? 'weiss' : '');
+// Trainingsbeginn im Prüfungskurs (Import-Platzhalter 01.01.2000 zählt nicht)
+const examStart = m => db.enrollments.filter(e => e.memberId === m.id && (course(e.courseId) || {}).exams && e.from !== '2000-01-01').map(e => e.from).sort()[0] || (m.joined || '');
 // Bereitschaft für die nächste Prüfung: Abstand zur letzten Prüfung, Anwesenheit seitdem, zuletzt da
 function examInfo(m) {
   const cf = cfg(), t = today();
   const cids = new Set(db.courses.filter(c => c.exams).map(c => c.id));
   const passed = db.examentries.filter(e => e.memberId === m.id && e.result === 'bestanden').map(e => (exam(e.examId) || {}).date).filter(Boolean);
   const last = [m.lastExam, ...passed].filter(Boolean).sort().pop() || '';
-  const readyOn = last ? addMonths(last, cf.readyMonths) : '';
-  const from = last || addMonths(t, -cf.readyMonths);
+  // Weißgurt ohne Prüfung: Wartezeit zählt ab Trainingsbeginn
+  const white = !last && gradeOf(m) === 'weiss';
+  const start = white ? examStart(m) : '';
+  const base = last || start;
+  const readyOn = base ? addMonths(base, cf.readyMonths) : '';
+  const from = base || addMonths(t, -cf.readyMonths);
   let exp = 0, a = 0, lastSeen = '';
   for (const s of db.sessions) {
     if (!cids.has(s.courseId) || s.date > t) continue;
@@ -930,14 +938,14 @@ function examInfo(m) {
   }
   const pct = exp ? Math.round(100 * a / exp) : null;
   const away = lastSeen ? daysBetween(lastSeen, t) > cf.awayWeeks * 7 : exp > 0;
-  const next = nextGrade(m.grade);
+  const next = nextGrade(gradeOf(m));
   let state, label;
   if (!next) { state = 'max'; label = 'höchster Gurt erreicht'; }
   else if (readyOn && readyOn > t) { state = 'wait'; label = `ab ${fmt(readyOn)}`; }
   else if (pct != null && pct < cf.readyPct) { state = 'train'; label = `nur ${pct} % Training`; }
-  else if (!last) { state = 'unknown'; label = 'letzte Prüfung fehlt'; }
+  else if (!base) { state = 'unknown'; label = white ? 'Trainingsbeginn fehlt' : 'letzte Prüfung fehlt'; }
   else { state = 'ready'; label = 'bereit'; }
-  return { last, readyOn, exp, a, pct, lastSeen, away, next, state, label };
+  return { last, start, white, readyOn, exp, a, pct, lastSeen, away, next, state, label };
 }
 // Ein-/ausgeklappte Bereiche merken (nur auf diesem Gerät)
 const SECKEY = KEY + '.bereiche';
@@ -978,8 +986,8 @@ function viewExam() {
   else pl += `<div class="tw"><table class="exl"><thead><tr><th>Name</th><th>Gurt → nächster</th><th>Letzte Prüfung</th><th>Training seitdem</th><th>Status</th><th>Länge / Pass</th><th class="noprint"></th></tr></thead><tbody>
     ${shown.map(({ m, i }) => { const en = entryOf(m.id); return `<tr>
       <td><b>${esc(firstLast(m))}</b>${age(m.birthDate) != null ? `<br><span class="muted">${age(m.birthDate)} J.</span>` : ''}</td>
-      <td style="white-space:nowrap">${m.grade ? beltHtml(m.grade, true) : '<span class="muted">kein Gurt</span>'}${i.next ? `<br><span class="muted">→</span> ${beltHtml(i.next, true)}` : ''}</td>
-      <td>${i.last ? `${fmt(i.last)}<br><span class="muted">vor ${Math.max(0, Math.round(daysBetween(i.last, today()) / 30.4))} Mon.</span>` : '<span class="tag warn">fehlt</span>'}</td>
+      <td style="white-space:nowrap">${gradeOf(m) ? beltHtml(gradeOf(m), true) : '<span class="muted">kein Gurt</span>'}${i.next ? `<br><span class="muted">→</span> ${beltHtml(i.next, true)}` : ''}</td>
+      <td>${i.last ? `${fmt(i.last)}<br><span class="muted">vor ${Math.max(0, Math.round(daysBetween(i.last, today()) / 30.4))} Mon.</span>` : i.white ? `<span class="muted">noch keine</span>${i.start ? `<br><span class="muted">Training seit ${fmt(i.start)}</span>` : '<br><span class="tag warn">Beginn fehlt</span>'}` : '<span class="tag warn">fehlt</span>'}</td>
       <td>${i.exp ? `<b>${i.pct} %</b> <span class="muted">(${i.a} von ${i.exp})</span>` : '–'}<br><span class="muted">zuletzt ${i.lastSeen ? fmt(i.lastSeen) : '–'}</span>${i.away ? `<br><span class="tag warn">${i.lastSeen ? 'seit ' + Math.floor(daysBetween(i.lastSeen, today()) / 7) + ' Wochen nicht da' : 'nie da'}</span>` : ''}</td>
       <td><span class="tag ${i.state === 'ready' ? 'ok' : i.state === 'wait' || i.state === 'max' ? '' : 'warn'}">${esc(i.label)}</span></td>
       <td style="white-space:nowrap">${m.beltLength ? m.beltLength + ' cm' : '<span class="muted">– cm</span>'}<br>${m.hasPass ? '<span class="muted">Pass ✓</span>' : '<span class="tag warn">Pass fehlt</span>'}</td>
@@ -1032,7 +1040,7 @@ function examDialog(id) {
 function registerExam(mid) {
   const m = member(mid), ex = exam(ui.examId); if (!m || !ex) return;
   if (db.examentries.some(e => e.examId === ex.id && e.memberId === mid)) return;
-  db.examentries.push({ id: uid(), examId: ex.id, memberId: mid, target: nextGrade(m.grade), group: '', beltLength: m.beltLength || '', paid: false, ok: false, registered: true, result: '' });
+  db.examentries.push({ id: uid(), examId: ex.id, memberId: mid, target: nextGrade(gradeOf(m)), group: '', beltLength: m.beltLength || '', paid: false, ok: false, registered: true, result: '' });
   save(); render(); toast(`${firstLast(m)} angemeldet`);
 }
 // Ergebnis „bestanden“ setzt den neuen Gurt und das Prüfungsdatum; zurücknehmen stellt den alten Stand her
@@ -1046,7 +1054,7 @@ function entryDialog(id) {
   const e = db.examentries.find(x => x.id === id); if (!e) return;
   const m = member(e.memberId);
   openDialog(`<h2>${esc(firstLast(m))} – Anmeldung</h2>
-    <p class="muted" style="margin:0">Aktueller Gurt: ${m.grade ? beltHtml(m.grade, true) : '–'}</p>
+    <p class="muted" style="margin:0">Aktueller Gurt: ${gradeOf(m) ? beltHtml(gradeOf(m), true) : '–'}</p>
     <div class="row"><label class="f">Ziel-Gurt<select name="target">${GRADES.map(g => `<option value="${g.k}" ${e.target === g.k ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
     <label class="f">Prüfungsgruppe<input name="group" value="${esc(e.group || '')}" inputmode="numeric"></label></div>
     <div class="row"><label class="f">Gurtlänge (cm)<input name="beltLength" type="number" min="100" max="400" step="10" value="${e.beltLength || m.beltLength || ''}"></label><span></span></div>
@@ -1824,7 +1832,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v20'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v21'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {

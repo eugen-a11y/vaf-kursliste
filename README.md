@@ -45,6 +45,7 @@ Das Fenster muss offen bleiben, solange abgeglichen werden soll.
 - Gurtfolge nach dem Prüfungsprogramm: Weiß → Gelbe Spitze → Gelber Streifen → Gelb (5. Kyu) → Orange Spitze → Oranger Streifen → Orange (4. Kyu) → Grüner Streifen → Grün (3. Kyu) → Blau → Braun → Schwarz. Kürzel aus der Prüfungsliste: WG Spitze, WG, G, GO Spitze, GO, O, OG.
 - Tab **Prüfungen**, Teil **Prüflinge**: Gurt, nächster Gurt, letzte Prüfung, Anwesenheit seitdem, zuletzt da und Status („bereit“, „ab …“, „nur x % Training“, „letzte Prüfung fehlt“). Filter nach Kurs, „nur bereite“ und „länger nicht da“. Regeln unter Einstellungen (Standard: 6 Monate, 60 %, Hinweis nach 4 Wochen).
 - Teil **Prüfung**: Prüfungstermin anlegen, Prüflinge anmelden (oder die bisherige **Prüfungsliste aus Excel importieren**), Gruppe, Ziel-Gurt, Gurtlänge, Pass, bezahlt, Status (grün in der Excel = ok) und Ergebnis. Die **Gurtbestellung** zählt Ziel-Gurte je Länge. Export im Aufbau der Excel-Liste.
+- **Weiß** ist der erste Gurt ohne Prüfung: Wer in einem Prüfungskurs ist und keinen Gurt eingetragen hat, trägt Weiß. Für Weißgurte zählt die Wartezeit ab dem **Trainingsbeginn** (Kursbeginn, sonst Eintrittsdatum).
 - Ergebnis **bestanden** trägt den neuen Gurt und das Prüfungsdatum beim Mitglied ein. Erster Schritt mit der alten Liste: Prüfung mit dem echten Datum anlegen, Liste importieren, „Alle mit Status ok als bestanden eintragen“. Damit sind Gurte und letzte Prüfung für alle gesetzt.
 
 ## Doppelte Einträge
