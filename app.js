@@ -1355,7 +1355,26 @@ document.addEventListener('input', e => {
   }
 });
 
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
+// Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
+// Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
+const APP_VERSION = 'kursliste-v15'; // gleiche Nummer wie CACHE in sw.js
+async function checkUpdate() {
+  if (!location.protocol.startsWith('http')) return;
+  try {
+    const t = await (await fetch('sw.js', { cache: 'no-store' })).text();
+    const v = (t.match(/kursliste-v\d+/) || [])[0];
+    if (!v || v === APP_VERSION) return;
+    let tried = ''; try { tried = sessionStorage.getItem('kl-update') || ''; } catch (e) { /* egal */ }
+    if (tried === v) return; // schon einmal für diese Version neu geladen: keine Schleife, falls noch Altes im Zwischenspeicher liegt
+    if (navigator.serviceWorker) { const r = await navigator.serviceWorker.getRegistration(); if (r) await r.update().catch(() => {}); }
+    if (document.querySelector('dialog[open]') || (document.activeElement && document.activeElement.matches('input,textarea'))) { toast('Neue Version verfügbar – wird beim nächsten Öffnen geladen'); return; }
+    try { sessionStorage.setItem('kl-update', v); } catch (e) { /* egal */ }
+    setTimeout(() => location.reload(), 600);
+  } catch (e) { /* offline: später erneut */ }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+setTimeout(checkUpdate, 3000);
 // Beim allerersten Start Beispieldaten zeigen, damit man sofort ausprobieren kann.
 try {
   if (!db.members.length && !db.courses.length && !localStorage.getItem(KEY + '.init')) {

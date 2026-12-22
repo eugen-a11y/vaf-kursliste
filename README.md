@@ -68,4 +68,4 @@ In der App unter **Daten → Excel-Datei wählen** einfach die **.xlsx-Datei** a
 - Unter **Kurse** eine Altersgrenze („Alter bis“) eintragen: Kinder darüber werden rot markiert.
 
 ## Für Änderungen am Code
-Reines HTML/JavaScript ohne Build-Schritt; der Server nutzt nur die Python-Standardbibliothek. Bei Änderungen an den App-Dateien die Cache-Version in `sw.js` erhöhen.
+Reines HTML/JavaScript ohne Build-Schritt; der Server nutzt nur die Python-Standardbibliothek. Bei Änderungen an den App-Dateien die Versionsnummer `kursliste-vN` **in `sw.js` und `app.js` gemeinsam** erhöhen. Geräte prüfen beim Öffnen und beim Zurückholen in den Vordergrund, ob es eine neue Version gibt, und laden sich dann einmal neu.
