@@ -987,7 +987,8 @@ function beltHtml(k, label) {
   // Spitze: Farbe am linken Ende; Streifen: Band in der Mitte; Dan: weiße Streifen links (Anzahl = Dan)
   const bg = g.s === 'tip' ? `linear-gradient(90deg,${g.c2} 0 26%,${g.c1} 26%)` : g.s === 'stripe' ? `linear-gradient(90deg,${g.c1} 0 40%,${g.c2} 40% 60%,${g.c1} 60%)`
     : g.dan ? `repeating-linear-gradient(90deg,#fff 0 2px,${g.c1} 2px 5px) 3px 0/${g.dan * 5}px 100% no-repeat,${g.c1}` : g.c1;
-  return `<span class="belt" style="background:${bg}" title="${esc(g.name + ' – ' + (g.desc || ''))}"></span>${label ? `<span class="beltname">${esc(g.name)}</span>` : ''}`;
+  const bar = `<span class="belt" style="background:${bg}" title="${esc(g.name + ' – ' + (g.desc || ''))}"></span>`;
+  return label ? `<span class="beltlbl">${bar}<span class="beltname">${esc(g.name)}</span></span>` : bar; // Balken + Bezeichnung bleiben in einer Zeile
 }
 const cfg = () => Object.assign({ readyMonths: 6, readyPct: 60, awayWeeks: 4, holidays: [], feiertage: true }, db.settings.find(x => x.id === 'main') || {});
 function settingsRec() { let r = db.settings.find(x => x.id === 'main'); if (!r) { r = { id: 'main' }; db.settings.push(r); } return r; }
@@ -1181,7 +1182,7 @@ function viewExam() {
   else pl += `<div class="tw"><table class="exl"><thead><tr><th>Name</th><th>Gurt → nächster</th><th>Letzte Prüfung</th><th>Training seitdem</th><th>Status</th><th>Länge / Pass</th><th class="noprint"></th></tr></thead><tbody>
     ${shown.map(({ m, i }) => { const en = entryOf(m.id); return `<tr>
       <td><b>${esc(firstLast(m))}</b>${age(m.birthDate) != null ? `<br><span class="muted">${age(m.birthDate)} J.</span>` : ''}</td>
-      <td style="white-space:nowrap">${gradeOf(m) ? beltHtml(gradeOf(m), true) : '<span class="muted">kein Gurt</span>'}${i.next ? `<br><span class="muted">→</span> ${beltHtml(i.next, true)}` : ''}</td>
+      <td style="white-space:nowrap">${gradeOf(m) ? beltHtml(gradeOf(m), true) : '<span class="muted">kein Gurt</span>'}${i.next ? `<br><span style="white-space:nowrap"><span class="muted">→</span> ${beltHtml(i.next, true)}</span>` : ''}</td>
       <td>${i.last ? `${fmt(i.last)}<br><span class="muted">vor ${Math.max(0, Math.round(daysBetween(i.last, today()) / 30.4))} Mon.</span>` : i.white ? `<span class="muted">noch keine</span>${i.start ? `<br><span class="muted">Training seit ${fmt(i.start)}</span>` : '<br><span class="tag warn">Beginn fehlt</span>'}` : '<span class="tag warn">fehlt</span>'}</td>
       <td>${i.exp ? `<b>${i.pct} %</b> <span class="muted">(${i.a} von ${i.exp})</span>` : '–'}<br><span class="muted">zuletzt ${i.lastSeen ? fmt(i.lastSeen) : '–'}</span>${i.away ? `<br><span class="tag warn">${i.lastSeen ? 'seit ' + Math.floor(i.awayDays / 7) + ' Wochen nicht da (ohne Ferien)' : 'nie da'}</span>` : ''}</td>
       <td><span class="tag ${i.state === 'ready' ? 'ok' : i.state === 'wait' || i.state === 'max' ? '' : 'warn'}">${esc(i.label)}</span></td>
@@ -2050,7 +2051,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v32'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v33'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
