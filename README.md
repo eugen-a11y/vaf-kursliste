@@ -48,6 +48,12 @@ Das Fenster muss offen bleiben, solange abgeglichen werden soll.
 - **Weiß** ist der erste Gurt ohne Prüfung: Wer in einem Prüfungskurs ist und keinen Gurt eingetragen hat, trägt Weiß. Für Weißgurte zählt die Wartezeit ab dem **Trainingsbeginn** (Kursbeginn, sonst Eintrittsdatum).
 - Ergebnis **bestanden** trägt den neuen Gurt und das Prüfungsdatum beim Mitglied ein. Erster Schritt mit der alten Liste: Prüfung mit dem echten Datum anlegen, Liste importieren, „Alle mit Status ok als bestanden eintragen“. Damit sind Gurte und letzte Prüfung für alle gesetzt.
 
+## Ferien und Feiertage
+- Unter **Einstellungen → Ferien und Feiertage**: gesetzliche Feiertage in Hamburg werden automatisch berechnet; **„Hamburger Schulferien laden“** holt die Schulferien aus der OpenHolidays-Datenbank (Abruf auf dem Gerät, Termine bitte einmal mit hamburg.de abgleichen). Weitere Schließtage lassen sich von Hand eintragen.
+- An Ferien- und Feiertagen zeigt die Anwesenheit einen Hinweis statt der Liste („Trotzdem erfassen“ für Ferienkurse).
+- Auswertung: „Geplant“ zählt Kurstage ohne Ferien, „nicht erfasst“ zeigt vergessene Termine. An Ferientagen erfasste Termine zählen nur für Anwesende, Fehlen wird dort nicht gewertet.
+- „Länger nicht da“ rechnet Ferien und Feiertage heraus.
+
 ## Doppelte Einträge
 Unterscheidet sich die Schreibweise (z. B. „Ana Lilly Müller“ und „Ana-Lilly Mueller“), legt ein Import die Person neu an. Die Mitgliederliste zeigt dann oben **„Mögliche Doppelte“** (ähnlicher Name oder gleicher Geburtstag bei ähnlichem Vornamen; Zwillinge werden nicht gemeldet). **Prüfen → Zusammenführen** überträgt Kurse, Anwesenheiten, Prüfungsanmeldungen, Warteliste und fehlende Angaben auf einen Eintrag und löscht den anderen. **„Keine Doppelten“** blendet ein Paar dauerhaft aus. Über **Bearbeiten → Zusammenführen…** lassen sich auch nicht erkannte Paare von Hand zusammenführen.
 

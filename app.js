@@ -362,7 +362,7 @@ function status(m, d = today()) {
 
 // ---------- UI-Zustand ----------
 const ui = {
-  tab: 'att', attCourse: null, attDate: today(), waitCourse: '', examCourse: '', examFilter: '', examId: '',
+  tab: 'att', attCourse: null, attDate: today(), holidayOk: {}, waitCourse: '', examCourse: '', examFilter: '', examId: '',
   memQ: '', memShow: 'aktiv', memCourse: '',
   repPreset: 'month', repFrom: today().slice(0, 8) + '01', repTo: monthEnd(today()), repCourse: ''
 };
@@ -409,11 +409,14 @@ function viewAtt() {
     ${ui.attDate === today() ? '<span class="tag ok">heute</span>' : '<button class="btn" data-act="dateToday">Heute</button>'}
     <b class="dlong">${long}</b>
   </div>
-  <div class="daylbl">Kurse am ${DAYS[wd]}</div>
+  <div class="daylbl">Kurse am ${DAYS[wd]}${holidayOn(ui.attDate) ? ` · <span style="color:var(--warn)">${esc(holidayOn(ui.attDate))}</span>` : ''}</div>
   ${dayCs.length ? `<div class="chips">${dayCs.map(x => chip(x, 'today')).join('')}</div>` : `<p class="muted" style="margin:0 0 12px">Am ${DAYS[wd]} finden keine regelmäßigen Kurse statt.</p>`}
   ${otherCs.length ? `<div class="chips other"><span class="daylbl" style="margin:0;align-self:center">Andere Tage</span>${otherCs.map(x => chip(x, '')).join('')}</div>` : ''}`;
 
   const s = findSession(c.id, ui.attDate);
+  const hol = holidayOn(ui.attDate);
+  if (hol && !s && !ui.holidayOk[ui.attDate]) return h + `<div class="empty" style="background:var(--warn2);border-color:#f5d2a8;color:var(--ink)"><b>${esc(hol)}</b><br>An Ferien- und Feiertagen finden keine Kurse statt. Sie zählen auch nicht in der Auswertung.<br><br>
+    <button class="btn" data-act="holidayOk">Trotzdem Anwesenheit erfassen (z. B. Ferienkurs)</button></div>`;
   const att = s ? s.att : {};
   const list = roster(c.id, ui.attDate).sort(byFirst);
   const ids = new Set(list.map(m => m.id));
@@ -924,7 +927,86 @@ function beltHtml(k, label) {
   const bg = g.s === 'tip' ? `linear-gradient(90deg,${g.c1} 0 72%,${g.c2} 72%)` : g.s === 'stripe' ? `linear-gradient(90deg,${g.c1} 0 40%,${g.c2} 40% 60%,${g.c1} 60%)` : g.c1;
   return `<span class="belt" style="background:${bg}" title="${esc(g.name)}"></span>${label ? `<span class="beltname">${esc(g.name)}</span>` : ''}`;
 }
-const cfg = () => Object.assign({ readyMonths: 6, readyPct: 60, awayWeeks: 4 }, db.settings.find(x => x.id === 'main') || {});
+const cfg = () => Object.assign({ readyMonths: 6, readyPct: 60, awayWeeks: 4, holidays: [], feiertage: true }, db.settings.find(x => x.id === 'main') || {});
+function settingsRec() { let r = db.settings.find(x => x.id === 'main'); if (!r) { r = { id: 'main' }; db.settings.push(r); } return r; }
+
+// ---------- Ferien und Feiertage ----------
+function holidayCard() {
+  const cf = cfg(), hs = [...(cf.holidays || [])].map((h, i) => ({ ...h, i })).sort((a, b) => a.from.localeCompare(b.from));
+  const days = h => daysBetween(h.from, h.to) + 1;
+  return `<div class="card"><h3 style="margin-top:0">Ferien und Feiertage</h3>
+    <p>An diesen Tagen finden keine Kurse statt: kein Abhaken nötig, keine Wertung als „fehlt“ oder „länger nicht da“, und in der Auswertung zählen sie nicht als geplanter Termin.</p>
+    <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px"><input type="checkbox" data-act="holFt" ${cf.feiertage ? 'checked' : ''} style="min-height:auto;width:22px;height:22px"> Gesetzliche Feiertage in Hamburg (werden automatisch berechnet)</label>
+    <div class="bar"><button class="btn pri" data-act="holLoad">Hamburger Schulferien laden</button><span class="muted">Holt die Termine aus der OpenHolidays-Datenbank. Bitte einmal mit hamburg.de abgleichen.</span></div>
+    ${hs.length ? `<div class="tw"><table><thead><tr><th>Ferien</th><th>von</th><th>bis</th><th class="n">Tage</th><th></th></tr></thead><tbody>
+      ${hs.map(h => `<tr><td>${esc(h.name || 'Ferien')}</td><td>${fmt(h.from)}</td><td>${fmt(h.to)}</td><td class="n">${days(h)}</td><td style="text-align:right"><button class="btn sm bad" data-act="holDel" data-i="${h.i}">Löschen</button></td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="muted">Noch keine Ferien eingetragen.</p>'}
+    <div class="row" style="grid-template-columns:2fr 1fr 1fr auto;align-items:end"><label class="f">Bezeichnung<input id="holName" placeholder="z. B. Herbstferien"></label>
+      <label class="f">von<input id="holFrom" type="date"></label><label class="f">bis<input id="holTo" type="date"></label><button class="btn" data-act="holAdd">Hinzufügen</button></div></div>`;
+}
+function holAdd() {
+  const name = $('#holName').value.trim() || 'Ferien', from = $('#holFrom').value, to = $('#holTo').value || from;
+  if (!from) { say('Bitte das Datum „von“ angeben.'); return; }
+  if (to < from) { say('„bis“ liegt vor „von“.'); return; }
+  const r = settingsRec(); r.holidays = [...(r.holidays || []), { name, from, to, src: 'hand' }];
+  save(); render(); toast('Ferien eingetragen');
+}
+// Schulferien Hamburg aus der OpenHolidays-Datenbank (öffentlicher Dienst, Abruf auf dem Gerät)
+async function loadHolidays() {
+  const y = +today().slice(0, 4), from = `${y - 1}-01-01`, to = `${y + 2}-12-31`;
+  const url = `https://openholidaysapi.org/SchoolHolidays?countryIsoCode=DE&subdivisionCode=DE-HH&languageIsoCode=DE&validFrom=${from}&validTo=${to}`;
+  let list;
+  try {
+    const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 15000);
+    const res = await fetch(url, { signal: ctl.signal, headers: { Accept: 'application/json' } }); clearTimeout(tm);
+    if (!res.ok) throw new Error('Antwort ' + res.status);
+    const data = await res.json();
+    list = data.map(h => ({ name: ((h.name || []).find(n => /^de/i.test(n.language)) || (h.name || [])[0] || {}).text || 'Ferien', from: String(h.startDate).slice(0, 10), to: String(h.endDate).slice(0, 10), src: 'openholidays' }))
+      .filter(h => /^\d{4}-\d\d-\d\d$/.test(h.from) && /^\d{4}-\d\d-\d\d$/.test(h.to) && h.to >= h.from).sort((a, b) => a.from.localeCompare(b.from));
+  } catch (e) {
+    say(`Die Ferien konnten nicht geladen werden (${e.name === 'AbortError' ? 'keine Antwort' : e.message}).\n\nBitte die Termine von hamburg.de (Schulferien) unten von Hand eintragen.`); return;
+  }
+  if (!list.length) { say('Der Dienst hat keine Ferientermine für Hamburg geliefert. Bitte von Hand eintragen.'); return; }
+  const ok = await ask(`Gefunden für Hamburg ${y - 1}–${y + 2}:\n\n${list.map(h => `${h.name}: ${fmt(h.from)} – ${fmt(h.to)}`).join('\n')}\n\nBitte mit hamburg.de vergleichen. Übernehmen? Bisher geladene Termine werden ersetzt, selbst eingetragene bleiben.`, { ok: 'Übernehmen' });
+  if (!ok) return;
+  const r = settingsRec(); r.holidays = [...(r.holidays || []).filter(h => h.src !== 'openholidays'), ...list];
+  save(); render(); toast(`${list.length} Ferientermine übernommen`);
+}
+
+// Ostersonntag (Gauß/Meeus) – Grundlage der beweglichen Feiertage
+function easter(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mo = Math.floor((h + l - 7 * m + 114) / 31), da = ((h + l - 7 * m + 114) % 31) + 1;
+  return `${y}-${pad(mo)}-${pad(da)}`;
+}
+// Gesetzliche Feiertage in Hamburg
+function feiertageHH(y) {
+  const o = easter(y);
+  return [[`${y}-01-01`, 'Neujahr'], [addDays(o, -2), 'Karfreitag'], [addDays(o, 1), 'Ostermontag'], [`${y}-05-01`, 'Tag der Arbeit'], [addDays(o, 39), 'Christi Himmelfahrt'],
+    [addDays(o, 50), 'Pfingstmontag'], [`${y}-10-03`, 'Tag der Deutschen Einheit'], [`${y}-10-31`, 'Reformationstag'], [`${y}-12-25`, '1. Weihnachtstag'], [`${y}-12-26`, '2. Weihnachtstag']];
+}
+let holCache = { key: '', map: null };
+// Ferien- oder Feiertagsname für ein Datum ('' = normaler Kurstag)
+function holidayOn(d) {
+  const cf = cfg(), key = JSON.stringify([cf.holidays, cf.feiertage]);
+  if (holCache.key !== key) {
+    const map = new Map();
+    if (cf.feiertage) for (let y = 2020; y <= 2040; y++) for (const [dt, n] of feiertageHH(y)) map.set(dt, n);
+    for (const h of cf.holidays || []) for (let x = h.from; x && x <= h.to; x = addDays(x, 1)) map.set(x, h.name || 'Ferien');
+    holCache = { key, map };
+  }
+  return holCache.map.get(d) || '';
+}
+// Geplante Kurstage im Zeitraum (Wochentag des Kurses, ohne Ferien/Feiertage)
+function plannedDates(c, s, e) {
+  if (c.day === '' || c.day == null) return [];
+  const out = [];
+  for (let d = s; d <= e; d = addDays(d, 1)) if (weekday(d) === +c.day && !holidayOn(d)) out.push(d);
+  return out;
+}
+// Tage seit einem Datum, ohne Ferien und Feiertage
+const openDaysSince = (from, to) => { let n = 0; for (let d = addDays(from, 1); d <= to; d = addDays(d, 1)) if (!holidayOn(d)) n++; return n; };
 function saveCfg() {
   const v = { readyMonths: +$('#cfMonths').value || 0, readyPct: Math.min(100, +$('#cfPct').value || 0), awayWeeks: Math.max(1, +$('#cfAway').value || 4) };
   const rec = db.settings.find(x => x.id === 'main');
@@ -959,10 +1041,12 @@ function examInfo(m) {
     if (v === 'a' && s.date > lastSeen) lastSeen = s.date;
     if (s.date < from) continue;
     const enrolled = db.enrollments.some(e => e.memberId === m.id && e.courseId === s.courseId && enrActive(e, s.date));
-    if (enrolled || v) { exp++; if (v === 'a') a++; }
+    // An Ferien-/Feiertagen zählt nur, wer da war – Fehlen schadet dort nicht
+    if (v || (enrolled && !holidayOn(s.date))) { exp++; if (v === 'a') a++; }
   }
   const pct = exp ? Math.round(100 * a / exp) : null;
-  const away = lastSeen ? daysBetween(lastSeen, t) > cf.awayWeeks * 7 : exp > 0;
+  const awayDays = lastSeen ? openDaysSince(lastSeen, t) : 0; // Ferien und Feiertage zählen nicht mit
+  const away = lastSeen ? awayDays > cf.awayWeeks * 7 : exp > 0;
   const next = nextGrade(gradeOf(m));
   let state, label;
   if (!next) { state = 'max'; label = 'höchster Gurt erreicht'; }
@@ -970,7 +1054,7 @@ function examInfo(m) {
   else if (pct != null && pct < cf.readyPct) { state = 'train'; label = `nur ${pct} % Training`; }
   else if (!base) { state = 'unknown'; label = white ? 'Trainingsbeginn fehlt' : 'letzte Prüfung fehlt'; }
   else { state = 'ready'; label = 'bereit'; }
-  return { last, start, white, readyOn, exp, a, pct, lastSeen, away, next, state, label };
+  return { awayDays, last, start, white, readyOn, exp, a, pct, lastSeen, away, next, state, label };
 }
 // Ein-/ausgeklappte Bereiche merken (nur auf diesem Gerät)
 const SECKEY = KEY + '.bereiche';
@@ -1013,7 +1097,7 @@ function viewExam() {
       <td><b>${esc(firstLast(m))}</b>${age(m.birthDate) != null ? `<br><span class="muted">${age(m.birthDate)} J.</span>` : ''}</td>
       <td style="white-space:nowrap">${gradeOf(m) ? beltHtml(gradeOf(m), true) : '<span class="muted">kein Gurt</span>'}${i.next ? `<br><span class="muted">→</span> ${beltHtml(i.next, true)}` : ''}</td>
       <td>${i.last ? `${fmt(i.last)}<br><span class="muted">vor ${Math.max(0, Math.round(daysBetween(i.last, today()) / 30.4))} Mon.</span>` : i.white ? `<span class="muted">noch keine</span>${i.start ? `<br><span class="muted">Training seit ${fmt(i.start)}</span>` : '<br><span class="tag warn">Beginn fehlt</span>'}` : '<span class="tag warn">fehlt</span>'}</td>
-      <td>${i.exp ? `<b>${i.pct} %</b> <span class="muted">(${i.a} von ${i.exp})</span>` : '–'}<br><span class="muted">zuletzt ${i.lastSeen ? fmt(i.lastSeen) : '–'}</span>${i.away ? `<br><span class="tag warn">${i.lastSeen ? 'seit ' + Math.floor(daysBetween(i.lastSeen, today()) / 7) + ' Wochen nicht da' : 'nie da'}</span>` : ''}</td>
+      <td>${i.exp ? `<b>${i.pct} %</b> <span class="muted">(${i.a} von ${i.exp})</span>` : '–'}<br><span class="muted">zuletzt ${i.lastSeen ? fmt(i.lastSeen) : '–'}</span>${i.away ? `<br><span class="tag warn">${i.lastSeen ? 'seit ' + Math.floor(i.awayDays / 7) + ' Wochen nicht da (ohne Ferien)' : 'nie da'}</span>` : ''}</td>
       <td><span class="tag ${i.state === 'ready' ? 'ok' : i.state === 'wait' || i.state === 'max' ? '' : 'warn'}">${esc(i.label)}</span></td>
       <td style="white-space:nowrap">${m.beltLength ? m.beltLength + ' cm' : '<span class="muted">– cm</span>'}<br>${m.hasPass ? '<span class="muted">Pass ✓</span>' : '<span class="tag warn">Pass fehlt</span>'}</td>
       <td class="noprint" style="white-space:nowrap;text-align:right">${ex && i.next ? (en ? `<button class="btn sm" data-act="entryEdit" data-id="${en.id}" title="Anmeldung bearbeiten">Angemeldet ✓</button>` : `<button class="btn sm ${i.state === 'ready' ? 'pri' : ''}" data-act="examReg" data-id="${m.id}">Anmelden</button>`) : ''}
@@ -1253,13 +1337,18 @@ function computeReport(s, e, courseId) {
     for (const x of ss) {
       const ids = enrolledIds(c.id, x.date);
       present += Object.values(x.att).filter(v => v === 'a').length;
-      expected += db.members.filter(m => ids.has(m.id) && memberActive(m, x.date)).length;
+      expected += holidayOn(x.date) ? Object.keys(x.att).length : db.members.filter(m => ids.has(m.id) && memberActive(m, x.date)).length; // Ferien: nur wer da war
     }
     const enrIn = db.enrollments.filter(x => x.courseId === c.id && inRange(x.from, s, e)).length;
     const kc = db.enrollments.filter(x => x.courseId === c.id && x.cancelledOn && inRange(x.cancelledOn, s, e)).length
       + cancels.filter(m => db.enrollments.some(x => x.memberId === m.id && x.courseId === c.id && x.to === m.left && !x.cancelledOn)).length;
     const enrOut = db.enrollments.filter(x => x.courseId === c.id && inRange(x.to, s, e)).length;
-    return { c, n: ss.length, present, expected, avg: ss.length ? present / ss.length : 0, start: roster(c.id, s).length, end: roster(c.id, e).length, enrIn, enrOut, kc };
+    // geplante Kurstage ohne Ferien; Beginn frühestens mit dem ersten erfassten Termin des Kurses
+    const first = db.sessions.filter(x => x.courseId === c.id).map(x => x.date).sort()[0];
+    const pl = first ? plannedDates(c, s > first ? s : first, e < today() ? e : today()) : [];
+    const had = new Set(ss.map(x => x.date));
+    const missing = pl.filter(d => !had.has(d));
+    return { c, n: ss.length, planned: c.day === '' || c.day == null ? null : pl.length, missing, present, expected, avg: ss.length ? present / ss.length : 0, start: roster(c.id, s).length, end: roster(c.id, e).length, enrIn, enrOut, kc };
   });
 
   const rows = [];
@@ -1273,7 +1362,7 @@ function computeReport(s, e, courseId) {
       for (const x of ss) {
         const enrolled = db.enrollments.some(y => y.memberId === id && y.courseId === c.id && enrActive(y, x.date)) && memberActive(m, x.date);
         const v = x.att[id];
-        if (enrolled || v) exp++;
+        if (v || (enrolled && !holidayOn(x.date))) exp++; // Ferien: Fehlen zählt nicht
         if (v === 'a') a++; else if (v === 'e') ex++;
       }
       if (exp) rows.push({ m, c, exp, a, ex, f: exp - a - ex });
@@ -1317,8 +1406,8 @@ function viewRep() {
     <div class="tile"><b>${r.waitNow}</b><span>warten aktuell</span></div>
   </div>
   <h3>Kurse <button class="btn sm noprint" data-act="csv" data-t="courses">CSV</button></h3>
-  <div class="tw"><table><thead><tr><th>Kurs</th><th class="n">Teiln. Beginn</th><th class="n">Teiln. Ende</th><th class="n">Zugänge</th><th class="n">Abgänge</th><th class="n">Kündigungen</th><th class="n">Termine</th><th class="n">Ø anwesend</th><th class="n">Quote</th></tr></thead><tbody>
-  ${r.perCourse.map(p => `<tr><td>${esc(p.c.name)}</td><td class="n">${p.start}</td><td class="n">${p.end}</td><td class="n">${p.enrIn}</td><td class="n">${p.enrOut}</td><td class="n">${p.kc}</td><td class="n">${p.n}</td><td class="n">${p.n ? num1(p.avg) : '–'}</td><td class="n">${pct(p.present, p.expected)}</td></tr>`).join('')}
+  <div class="tw"><table><thead><tr><th>Kurs</th><th class="n">Teiln. Beginn</th><th class="n">Teiln. Ende</th><th class="n">Zugänge</th><th class="n">Abgänge</th><th class="n">Kündigungen</th><th class="n">Geplant</th><th class="n">Erfasst</th><th class="n">Ø anwesend</th><th class="n">Quote</th></tr></thead><tbody>
+  ${r.perCourse.map(p => `<tr><td>${esc(p.c.name)}</td><td class="n">${p.start}</td><td class="n">${p.end}</td><td class="n">${p.enrIn}</td><td class="n">${p.enrOut}</td><td class="n">${p.kc}</td><td class="n">${p.planned ?? '–'}</td><td class="n">${p.n}${p.missing.length ? `<br><span class="tag warn" title="${esc(p.missing.map(fmt).join(', '))}">${p.missing.length} nicht erfasst</span>` : ''}</td><td class="n">${p.n ? num1(p.avg) : '–'}</td><td class="n">${pct(p.present, p.expected)}</td></tr>`).join('')}
   </tbody></table></div>`;
   if (r.months.length) h += `<h3>Monatsverlauf (Ø Anwesende je Termin) <button class="btn sm noprint" data-act="csv" data-t="months">CSV</button></h3>
   <div class="tw"><table><thead><tr><th>Monat</th>${r.cs.map(c => `<th class="n">${esc(c.name)}</th>`).join('')}<th class="n">Zugänge</th><th class="n">Kündigungen</th></tr></thead><tbody>
@@ -1345,7 +1434,7 @@ function download(name, content, type) {
 function reportCsv(t) {
   const r = lastReport, tag = `${ui.repFrom}_${ui.repTo}`;
   const n1 = x => String(Math.round(x * 10) / 10).replace('.', ',');
-  if (t === 'courses') download(`kurse_${tag}.csv`, toCsv([['Kurs', 'Teilnehmer Beginn', 'Teilnehmer Ende', 'Zugänge', 'Abgänge', 'Kündigungen', 'Termine', 'Ø anwesend', 'Quote %'], ...r.perCourse.map(p => [p.c.name, p.start, p.end, p.enrIn, p.enrOut, p.kc, p.n, n1(p.avg), p.expected ? Math.round(100 * p.present / p.expected) : ''])]), 'text/csv');
+  if (t === 'courses') download(`kurse_${tag}.csv`, toCsv([['Kurs', 'Teilnehmer Beginn', 'Teilnehmer Ende', 'Zugänge', 'Abgänge', 'Kündigungen', 'Geplant (ohne Ferien)', 'Erfasst', 'Nicht erfasst', 'Ø anwesend', 'Quote %'], ...r.perCourse.map(p => [p.c.name, p.start, p.end, p.enrIn, p.enrOut, p.kc, p.planned ?? '', p.n, p.missing.map(fmt).join(' '), n1(p.avg), p.expected ? Math.round(100 * p.present / p.expected) : ''])]), 'text/csv');
   if (t === 'people') download(`teilnahme_${tag}.csv`, toCsv([['Nachname', 'Vorname', 'Kurs', 'Termine', 'anwesend', 'entschuldigt', 'gefehlt', 'Quote %'], ...r.rows.map(x => [x.m.lastName, x.m.firstName, x.c.name, x.exp, x.a, x.ex, x.f, Math.round(100 * x.a / x.exp)])]), 'text/csv');
   if (t === 'cancels') download(`kuendigungen_${tag}.csv`, toCsv([['Nachname', 'Vorname', 'Was', 'Eingegangen', 'Zum', 'Grund'], ...r.allCancels.map(x => [x.m.lastName, x.m.firstName, x.what, fmt(x.on), fmt(x.to), x.why])]), 'text/csv');
   if (t === 'months') download(`monate_${tag}.csv`, toCsv([['Monat', ...r.cs.map(c => c.name + ' Ø'), ...r.cs.map(c => c.name + ' Termine'), 'Zugänge', 'Kündigungen'], ...r.months.map(m => [m.label, ...m.cells.map(x => x.n ? n1(x.avg) : ''), ...m.cells.map(x => x.n), m.joins, m.cancels])]), 'text/csv');
@@ -1560,6 +1649,7 @@ function viewDat() {
     ${db.docs.length ? `<div class="tw"><table><tbody>${[...db.docs].sort((a, b) => a.name.localeCompare(b.name, 'de')).map(x => `<tr><td><b>${esc(x.name)}</b><br><span class="muted">${Math.round(x.size / 1024)} KB · ${fmt(x.addedOn)}</span></td>
       <td style="white-space:nowrap;text-align:right"><button class="btn sm pri" data-act="docOpen" data-id="${x.id}">Öffnen</button> <button class="btn sm bad" data-act="docDel" data-id="${x.id}">Löschen</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Noch keine Dokumente.</p>'}
     <div class="bar"><label class="btn">PDF hinzufügen<input type="file" accept="application/pdf,.pdf" id="docFile" hidden></label></div></div>
+  ${holidayCard()}
   <div class="card"><h3 style="margin-top:0">Prüfungen</h3>
     <p>Wann gilt jemand als bereit für die nächste Gürtelprüfung?</p>
     <div class="row"><label class="f">Mindestabstand zur letzten Prüfung (Monate)<input id="cfMonths" type="number" min="0" max="36" value="${cf.readyMonths}"></label>
@@ -1660,10 +1750,13 @@ function sampleData() {
     Object.assign(e, { cancelledOn: on, to: monthEnd(addDays(on, 28)), cancelReason: pick(['Zeitmangel', 'Kurs passt nicht mehr (Alter, Zeit)']) });
   }
   // Termine mit Anwesenheit (Ferien: Ostern, Sommer, Weihnachten fallen aus)
+  // Beispiel-Ferien (erfunden, nur für die Beispieldaten)
+  d0.settings.push({ id: 'main', holidays: [{ name: 'Weihnachtsferien (Beispiel)', from: '2025-12-22', to: '2026-01-04', src: 'hand' }, { name: 'Osterferien (Beispiel)', from: '2026-03-30', to: '2026-04-10', src: 'hand' },
+    { name: 'Sommerferien (Beispiel)', from: '2026-07-20', to: '2026-08-28', src: 'hand' }, { name: 'Weihnachtsferien (Beispiel)', from: '2026-12-21', to: '2027-01-03', src: 'hand' }] });
   const off = d => (d >= '2026-03-30' && d <= '2026-04-10') || (d >= '2026-07-20' && d <= '2026-08-28') || d >= '2026-12-21' || d <= '2026-01-04';
   for (const c of C) {
     for (let d = nextWeekday('2026-01-05', c.day); d <= end; d = addDays(d, 7)) {
-      if (off(d) || rnd() < .04) continue;
+      if (off(d) || holidayOn(d) || rnd() < .04) continue;
       const att = {};
       for (const m of roster(c.id, d)) { const r = rnd(); if (r < rel[m.id]) att[m.id] = 'a'; else if (r < rel[m.id] + .07) att[m.id] = 'e'; }
       d0.sessions.push({ id: c.id + '_' + d, courseId: c.id, date: d, att });
@@ -1721,6 +1814,11 @@ document.addEventListener('click', async e => {
     case 'go': ui.tab = b.dataset.tab; render(); break;
     case 'syncNow': doSync(); break;
     case 'syncAddr': addrDialog(); break;
+    case 'holidayOk': ui.holidayOk[ui.attDate] = true; render(); break;
+    case 'holAdd': holAdd(); break;
+    case 'holDel': { const r = settingsRec(); r.holidays = (r.holidays || []).filter((_, i) => i !== +b.dataset.i); save(); render(); break; }
+    case 'holLoad': loadHolidays(); break;
+    case 'holFt': { const r = settingsRec(); r.feiertage = !cfg().feiertage; save(); render(); break; }
     case 'syncConnect': connect($('#syncUrl').value, $('#syncToken').value); break;
     case 'syncOff': if (await ask('Verbindung zum Rechner trennen? Die Daten bleiben auf diesem Gerät, werden aber nicht mehr abgeglichen.' + (pending() ? `\n\nAchtung: ${pending()} Änderungen wurden noch nicht übertragen.` : ''), { ok: 'Trennen', danger: true })) { sync = syncEmpty(); saveSync(); render(); syncStatus(); } break;
     case 'sample': loadSample(); break;
@@ -1859,7 +1957,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v22'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v23'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
