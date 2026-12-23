@@ -953,22 +953,27 @@ function mergeMembers(srcId, dstId) {
 // Reihenfolge nach dem Prüfungsprogramm (Kinder): Spitze und Streifen sind eigene Stufen.
 // codes = Schreibweisen, die beim Import erkannt werden (z. B. aus der Prüfungsliste).
 const GRADES = [
-  { k: 'weiss', name: 'Weiß', c1: '#ffffff', codes: ['w', 'weiß', 'weiss'] },
-  { k: 'gelb-spitze', name: 'Gelbe Spitze', c1: '#ffffff', c2: '#e3b000', s: 'tip', codes: ['wg spitze', 'gelbe spitze', 'gs'] },
-  { k: 'gelb-streifen', name: 'Gelber Streifen', c1: '#ffffff', c2: '#e3b000', s: 'stripe', codes: ['wg', 'gelber streifen', 'weiß-gelb', 'weiss-gelb', 'weißgelb'] },
-  { k: 'gelb', name: 'Gelb · 5. Kyu', c1: '#e3b000', codes: ['g', 'gelb', '5. kyu', '5 kyu'] },
-  { k: 'orange-spitze', name: 'Orange Spitze', c1: '#e3b000', c2: '#e8731a', s: 'tip', codes: ['go spitze', 'orange spitze'] },
-  { k: 'orange-streifen', name: 'Oranger Streifen', c1: '#e3b000', c2: '#e8731a', s: 'stripe', codes: ['go', 'oranger streifen', 'gelb-orange'] },
-  { k: 'orange', name: 'Orange · 4. Kyu', c1: '#e8731a', codes: ['o', 'orange', '4. kyu', '4 kyu'] },
-  { k: 'gruen-streifen', name: 'Grüner Streifen', c1: '#e8731a', c2: '#2e8b3e', s: 'stripe', codes: ['og', 'grüner streifen', 'orange-grün'] },
-  { k: 'gruen', name: 'Grün · 3. Kyu', c1: '#2e8b3e', codes: ['gr', 'grün', 'gruen', '3. kyu', '3 kyu'] },
-  { k: 'blau', name: 'Blau · 2. Kyu', c1: '#2457b3', codes: ['b', 'bl', 'blau', '2. kyu', '2 kyu'] },
-  { k: 'braun', name: 'Braun · 1. Kyu', c1: '#7a4a24', codes: ['br', 'braun', '1. kyu', '1 kyu'] },
-  { k: 'schwarz', name: 'Schwarz · 1. Dan', c1: '#111111', codes: ['s', 'schwarz', '1. dan', '1 dan'] }
+  // Reihenfolge und Bezeichnung nach der Prüfungsordnung (PO Ju-Jutsu). k = interner Schlüssel (bleibt gleich),
+  // x = Kürzel in der bisherigen Excel-Prüfungsliste, desc = Gurtbeschreibung (Tooltip), codes = beim Import erkannte Schreibweisen
+  { k: 'weiss', name: 'Weißgurt', desc: 'Weiß', c1: '#ffffff', codes: ['w', 'weiß', 'weiss', 'weißgurt', 'weissgurt'] },
+  { k: 'gelb-spitze', name: '6.1 Kyu', x: 'WG Spitze', desc: 'Weiß mit gelber Spitze', c1: '#ffffff', c2: '#e3b000', s: 'tip', codes: ['6.1 kyu', '6.1', 'wg spitze', 'gelbe spitze', 'gs'] },
+  { k: 'gelb-streifen', name: '6.2 Kyu', x: 'WG', desc: 'Weiß mit gelbem Streifen', c1: '#ffffff', c2: '#e3b000', s: 'stripe', codes: ['6.2 kyu', '6.2', 'wg', 'gelber streifen', 'weiß-gelb', 'weiss-gelb', 'weißgelb'] },
+  { k: 'gelb', name: '5. Kyu Gelbgurt', x: 'G', desc: 'Gelb', c1: '#e3b000', codes: ['5. kyu', '5 kyu', '5.kyu', 'g', 'gelb', 'gelbgurt'] },
+  { k: 'orange-spitze', name: '5.1 Kyu', x: 'GO Spitze', desc: 'Gelb mit oranger Spitze', c1: '#e3b000', c2: '#e8731a', s: 'tip', codes: ['5.1 kyu', '5.1', 'go spitze', 'orange spitze'] },
+  { k: 'orange-streifen', name: '5.2 Kyu', x: 'GO', desc: 'Gelb mit orangem Streifen', c1: '#e3b000', c2: '#e8731a', s: 'stripe', codes: ['5.2 kyu', '5.2', 'go', 'oranger streifen', 'gelb-orange'] },
+  { k: 'orange', name: '4. Kyu Orangegurt', x: 'O', desc: 'Orange', c1: '#e8731a', codes: ['4. kyu', '4 kyu', '4.kyu', 'o', 'orange', 'orangegurt'] },
+  { k: 'gruen-streifen', name: '4.1 Kyu', x: 'OG', desc: 'Orange mit grünem Streifen', c1: '#e8731a', c2: '#2e8b3e', s: 'stripe', codes: ['4.1 kyu', '4.1', 'og', 'grüner streifen', 'orange-grün'] },
+  { k: 'gruen', name: '3. Kyu Grüngurt', x: 'Gr', desc: 'Grün', c1: '#2e8b3e', codes: ['3. kyu', '3 kyu', '3.kyu', 'gr', 'grün', 'gruen', 'grüngurt'] },
+  { k: 'blau-streifen', name: '3.1 Kyu', desc: 'Grün mit blauem Streifen', c1: '#2e8b3e', c2: '#2457b3', s: 'stripe', codes: ['3.1 kyu', '3.1', 'gb', 'blauer streifen', 'grün-blau'] },
+  { k: 'blau', name: '2. Kyu Blaugurt', x: 'B', desc: 'Blau', c1: '#2457b3', codes: ['2. kyu', '2 kyu', '2.kyu', 'b', 'bl', 'blau', 'blaugurt'] },
+  { k: 'braun-streifen', name: '2.1 Kyu', desc: 'Blau mit braunem Streifen', c1: '#2457b3', c2: '#7a4a24', s: 'stripe', codes: ['2.1 kyu', '2.1', 'bbr', 'brauner streifen', 'blau-braun'] },
+  { k: 'braun', name: '1. Kyu Braungurt', x: 'Br', desc: 'Braun', c1: '#7a4a24', codes: ['1. kyu', '1 kyu', '1.kyu', 'br', 'braun', 'braungurt'] },
+  { k: 'schwarz', name: '1. Dan', desc: 'Schwarz', c1: '#111111', dan: 1, codes: ['1. dan', '1 dan', '1.dan', 's', 'schwarz', 'schwarzgurt'] },
+  ...[2, 3, 4, 5].map(n => ({ k: 'dan' + n, name: `${n}. Dan`, desc: `Schwarz, ${n}. Dan`, c1: '#111111', dan: n, codes: [`${n}. dan`, `${n} dan`, `${n}.dan`] }))
 ];
 const grade = k => GRADES.find(g => g.k === k);
 const gradeName = k => (grade(k) || {}).name || k || '–';
-const gradeShort = k => ((grade(k) || {}).codes || [''])[0].toUpperCase().replace('SPITZE', 'Spitze');
+const gradeShort = k => { const g = grade(k); return g ? g.x || g.name : k; }; // für den Export im Aufbau der Excel-Liste
 const nextGrade = k => { const i = GRADES.findIndex(g => g.k === k); return i >= 0 && i < GRADES.length - 1 ? GRADES[i + 1].k : (k ? '' : GRADES[1].k); };
 const prevGrade = k => { const i = GRADES.findIndex(g => g.k === k); return i > 0 ? GRADES[i - 1].k : ''; };
 function gradeFromText(t) {
@@ -979,8 +984,10 @@ function gradeFromText(t) {
 }
 function beltHtml(k, label) {
   const g = grade(k); if (!g) return '';
-  const bg = g.s === 'tip' ? `linear-gradient(90deg,${g.c1} 0 72%,${g.c2} 72%)` : g.s === 'stripe' ? `linear-gradient(90deg,${g.c1} 0 40%,${g.c2} 40% 60%,${g.c1} 60%)` : g.c1;
-  return `<span class="belt" style="background:${bg}" title="${esc(g.name)}"></span>${label ? `<span class="beltname">${esc(g.name)}</span>` : ''}`;
+  // Spitze: Farbe am linken Ende; Streifen: Band in der Mitte; Dan: weiße Streifen links (Anzahl = Dan)
+  const bg = g.s === 'tip' ? `linear-gradient(90deg,${g.c2} 0 26%,${g.c1} 26%)` : g.s === 'stripe' ? `linear-gradient(90deg,${g.c1} 0 40%,${g.c2} 40% 60%,${g.c1} 60%)`
+    : g.dan ? `repeating-linear-gradient(90deg,#fff 0 2px,${g.c1} 2px 5px) 3px 0/${g.dan * 5}px 100% no-repeat,${g.c1}` : g.c1;
+  return `<span class="belt" style="background:${bg}" title="${esc(g.name + ' – ' + (g.desc || ''))}"></span>${label ? `<span class="beltname">${esc(g.name)}</span>` : ''}`;
 }
 const cfg = () => Object.assign({ readyMonths: 6, readyPct: 60, awayWeeks: 4, holidays: [], feiertage: true }, db.settings.find(x => x.id === 'main') || {});
 function settingsRec() { let r = db.settings.find(x => x.id === 'main'); if (!r) { r = { id: 'main' }; db.settings.push(r); } return r; }
@@ -2043,7 +2050,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v30'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v31'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
