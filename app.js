@@ -481,12 +481,13 @@ function viewMem() {
     <select id="memCourse"><option value="">Alle Kurse</option>${activeCourses().map(c => `<option value="${c.id}" ${ui.memCourse === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
     <button class="btn pri" data-act="memNew">+ Mitglied</button></div>`;
   if (!ms.length) return h + `<div class="empty">Keine Einträge.</div>`;
-  h += `<div class="tw"><table><thead><tr><th>Name</th><th>Alter</th><th>Kurs(e)</th><th>Eintritt</th><th>Status</th><th class="noprint"></th></tr></thead><tbody>`;
+  h += `<div class="tw"><table><thead><tr><th>Name</th><th>Kurs(e)</th><th>Status</th><th class="noprint"></th></tr></thead><tbody>`;
   for (const m of ms) {
     const cs = currentEnrollments(m, d).map(e => { const c = course(e.courseId); const k = e.cancelledOn ? 'warn' : ageTagCls(m, c); return `<span class="tag ${k}" ${e.cancelledOn ? `title="Kurs gekündigt zum ${fmt(e.to)}"` : k ? `title="${k === 'bad' ? 'über der Altersgrenze' : 'unter dem Mindestalter'} des Kurses"` : ''}>${esc(courseLabel(c))}${e.cancelledOn ? ' – gekündigt zum ' + fmt(e.to) : ''}</span>`; }).join('') || '<span class="muted">–</span>';
     const st = status(m, d);
-    h += `<tr><td><b>${esc(fullName(m))}</b>${m.phone ? `<br><span class="muted">${esc(m.phone)}</span>` : ''}</td><td>${m.birthDate ? `${age(m.birthDate)} J.<br><span class="muted">${fmt(m.birthDate)}</span>` : ''}</td><td>${cs}</td><td>${fmt(m.joined)}</td><td>${st.html}</td>
-      <td class="noprint" style="white-space:nowrap">
+    h += `<tr><td><b>${esc(fullName(m))}</b><br><span class="muted">${[m.birthDate ? `${age(m.birthDate)} J. · ${fmt(m.birthDate)}` : '', m.phone ? esc(m.phone) : ''].filter(Boolean).join('<br>')}</span></td>
+      <td>${cs}</td><td>${st.html}${m.joined ? `<br><span class="muted">seit ${fmt(m.joined)}</span>` : ''}</td>
+      <td class="noprint acts-cell">
         <button class="btn sm" data-act="memEdit" data-id="${m.id}">Bearbeiten</button>
         ${st.k === 'gast' ? `<button class="btn sm pri" data-act="memMove" data-id="${m.id}">Anmelden</button>` : ''}
         ${st.k !== 'aus' && st.k !== 'gast' ? `<button class="btn sm" data-act="memMove" data-id="${m.id}">Kurswechsel</button>
@@ -1178,7 +1179,7 @@ function viewExam() {
       <td>${i.exp ? `<b>${i.pct} %</b> <span class="muted">(${i.a} von ${i.exp})</span>` : '–'}<br><span class="muted">zuletzt ${i.lastSeen ? fmt(i.lastSeen) : '–'}</span>${i.away ? `<br><span class="tag warn">${i.lastSeen ? 'seit ' + Math.floor(i.awayDays / 7) + ' Wochen nicht da (ohne Ferien)' : 'nie da'}</span>` : ''}</td>
       <td><span class="tag ${i.state === 'ready' ? 'ok' : i.state === 'wait' || i.state === 'max' ? '' : 'warn'}">${esc(i.label)}</span></td>
       <td style="white-space:nowrap">${m.beltLength ? m.beltLength + ' cm' : '<span class="muted">– cm</span>'}<br>${m.hasPass ? '<span class="muted">Pass ✓</span>' : '<span class="tag warn">Pass fehlt</span>'}</td>
-      <td class="noprint" style="white-space:nowrap;text-align:right">${ex && i.next ? (en ? `<button class="btn sm" data-act="entryEdit" data-id="${en.id}" title="Anmeldung bearbeiten">Angemeldet ✓</button>` : `<button class="btn sm ${i.state === 'ready' ? 'pri' : ''}" data-act="examReg" data-id="${m.id}">Anmelden</button>`) : ''}
+      <td class="noprint acts-cell">${ex && i.next ? (en ? `<button class="btn sm" data-act="entryEdit" data-id="${en.id}" title="Anmeldung bearbeiten">Angemeldet ✓</button>` : `<button class="btn sm ${i.state === 'ready' ? 'pri' : ''}" data-act="examReg" data-id="${m.id}">Anmelden</button>`) : ''}
         <button class="btn sm" data-act="examMem" data-id="${m.id}">Gurt ändern</button></td></tr>`; }).join('')}
     </tbody></table></div>`;
   h += sec('pl', `Prüflinge (${ms.length}) <span class="muted secsub">bereit ${cnt('ready')} · noch warten ${cnt('wait')} · zu wenig Training ${cnt('train')} · länger nicht da ${infos.filter(x => x.i.away).length}</span>`, pl);
@@ -1192,12 +1193,12 @@ function viewExam() {
       <span class="grow"></span><label class="btn">Prüfungsliste importieren<input type="file" accept=".xlsx,.csv" id="examFile" hidden></label><button class="btn" data-act="examExport">Als Excel-Liste (CSV)</button></div>`;
   if (!entries.length) pr += `<p class="muted">Noch niemand angemeldet. In „Prüflinge“ auf „Anmelden“ tippen oder die Prüfungsliste importieren.</p>`;
   else {
-    pr += `<div class="tw"><table><thead><tr><th class="n">Gr.</th><th>Name</th><th>Alter</th><th>Ziel-Gurt</th><th class="n">Länge</th><th>Pass</th><th>Bezahlt</th><th>Status</th><th>Ergebnis</th><th class="noprint"></th></tr></thead><tbody>
-      ${sorted.map(e => { const m = member(e.memberId); return `<tr><td class="n">${esc(e.group || '')}</td><td><b>${esc(firstLast(m))}</b></td><td>${age(m.birthDate) ?? '–'}</td>
-        <td style="white-space:nowrap">${grade(e.target) ? beltHtml(e.target, true) : `<span class="tag warn">${esc(e.target || '–')}</span>`}</td><td class="n">${e.beltLength || m.beltLength || '–'}</td>
-        <td>${m.hasPass ? '✓' : '<span class="tag warn">fehlt</span>'}</td><td>${e.paid ? '✓' : '<span class="tag warn">offen</span>'}</td><td>${e.ok ? '<span class="tag ok">ok</span>' : '<span class="tag">offen</span>'}</td>
+    pr += `<div class="tw"><table><thead><tr><th class="n">Gr.</th><th>Name</th><th>Ziel-Gurt</th><th>Pass · bezahlt · Status</th><th>Ergebnis</th><th class="noprint"></th></tr></thead><tbody>
+      ${sorted.map(e => { const m = member(e.memberId); return `<tr><td class="n">${esc(e.group || '')}</td><td><b>${esc(firstLast(m))}</b>${age(m.birthDate) != null ? `<br><span class="muted">${age(m.birthDate)} J.</span>` : ''}</td>
+        <td style="white-space:nowrap">${grade(e.target) ? beltHtml(e.target, true) : `<span class="tag warn">${esc(e.target || '–')}</span>`}<br><span class="muted">${e.beltLength || m.beltLength ? (e.beltLength || m.beltLength) + ' cm' : 'Länge fehlt'}</span></td>
+        <td>${m.hasPass ? '<span class="tag ok">Pass</span>' : '<span class="tag warn">Pass fehlt</span>'} ${e.paid ? '<span class="tag ok">bezahlt</span>' : '<span class="tag warn">nicht bezahlt</span>'} ${e.ok ? '<span class="tag ok">ok</span>' : '<span class="tag">Status offen</span>'}</td>
         <td>${e.result === 'bestanden' ? '<span class="tag ok">bestanden</span>' : e.result ? `<span class="tag bad">${esc(e.result)}</span>` : '–'}</td>
-        <td class="noprint"><button class="btn sm" data-act="entryEdit" data-id="${e.id}">Bearbeiten</button></td></tr>`; }).join('')}
+        <td class="noprint acts-cell"><button class="btn sm" data-act="entryEdit" data-id="${e.id}">Bearbeiten</button></td></tr>`; }).join('')}
     </tbody></table></div>`;
     // Gurtbestellung: Ziel-Gurt × Länge
     const lens = [...new Set(entries.map(e => e.beltLength || member(e.memberId).beltLength || 0))].sort((a, b) => a - b);
@@ -2042,7 +2043,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v28'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v30'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {

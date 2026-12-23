@@ -106,6 +106,12 @@ details.sec .secbody .tw{box-shadow:none}
 details.sec .secsub{font-size:14px;font-weight:400}
 details.sec details.sec>summary{font-size:15px;background:#f5f6f8}
 #examSec{scroll-margin-top:150px}
+/* Aktionsknöpfe in Tabellen: bei wenig Platz umbrechen statt abschneiden */
+td.acts-cell{text-align:right}
+td.acts-cell .btn{margin:2px 0 2px 4px}
+@media (max-width:1000px){td.acts-cell{width:1%;min-width:120px}td.acts-cell .btn{display:block;width:100%;margin:3px 0}}
+/* Schmale Ansicht (Tablet hochkant): Spaltenköpfe dürfen umbrechen, Zahlen enger */
+@media (max-width:900px){main{padding:12px 10px}th{white-space:normal}th,td{padding:6px 5px}.tw table{font-size:13.5px}.tw td[style*=nowrap]{white-space:normal!important}.tw .belt{width:34px}.tw .tag{font-size:11px;padding:2px 7px}}
 td.grp{background:#f5f6f8;font-size:12px;font-weight:700;color:#888;text-transform:uppercase;letter-spacing:.04em;padding:6px 10px}
 .tw{overflow-x:auto;margin-bottom:12px;border:1px solid #e8eaed;border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.05)}
 .tag{display:inline-block;border-radius:10px;padding:2px 9px;font-size:12px;font-weight:700;background:var(--pri2);color:var(--pri);margin:1px 2px 1px 0}
