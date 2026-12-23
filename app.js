@@ -433,7 +433,8 @@ function viewAtt() {
     return `<button class="p ${v}${m.note ? ' hasnote' : ''}" data-act="tick" data-id="${m.id}"><span class="box">${v === 'a' ? '✓' : v === 'e' ? 'E' : ''}</span>
       <span class="pbody">${c.exams && gradeOf(m) ? beltHtml(gradeOf(m)) : ''}<span class="nm">${esc(firstLast(m))}</span><br><span class="sub">${[
         ageNote(m, c, ui.attDate),
-        guest ? (db.enrollments.some(x => x.memberId === m.id && x.courseId === c.id) ? '<b style="color:var(--warn)">nicht mehr im Kurs</b>' : 'Gast') : v === 'e' ? 'entschuldigt' : v === 'a' ? 'anwesend' : '',
+        // Status (anwesend/entschuldigt) zeigen Kästchen und Farbe – kein Text, damit sich die Kachelhöhe beim Antippen nicht ändert
+        guest ? (db.enrollments.some(x => x.memberId === m.id && x.courseId === c.id) ? '<b style="color:var(--warn)">nicht mehr im Kurs</b>' : 'Gast') : '',
         (() => { if (guest || m.left) return ''; const e = db.enrollments.find(x => x.memberId === m.id && x.courseId === c.id && enrActive(x, ui.attDate)); return e && e.to && !e.cancelledOn ? 'im Kurs bis ' + fmt(e.to) : ''; })(),
         m.left ? 'gekündigt zum ' + fmt(m.left) : (() => { const e = db.enrollments.find(x => x.memberId === m.id && x.courseId === c.id && x.cancelledOn && enrActive(x, ui.attDate)); return e ? 'Kurs gekündigt zum ' + fmt(e.to) : ''; })()].filter(Boolean).join(' · ') || '&nbsp;'}</span>${m.note ? `<span class="pnote"><span>${esc(m.note)}</span></span>` : ''}</span></button>`;
   };
@@ -2077,7 +2078,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v35'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v36'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
