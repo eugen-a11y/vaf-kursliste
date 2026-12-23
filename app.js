@@ -353,7 +353,7 @@ function roster(courseId, d) {
 const currentEnrollments = (m, d = today()) => db.enrollments.filter(e => e.memberId === m.id && enrActive(e, d));
 const findSession = (courseId, date) => db.sessions.find(s => s.courseId === courseId && s.date === date);
 function status(m, d = today()) {
-  if (m.guest) return { k: 'gast', html: `<span class="tag">Probetraining ${fmt(m.trialOn)}</span>` };
+  if (m.guest) return { k: 'gast', html: m.trialEnd ? `<span class="tag">Probetraining ${fmt(m.trialOn)} – kein Interesse</span>` : `<span class="tag warn">Probetraining ${fmt(m.trialOn)} – noch kein Mitglied</span>` };
   if (m.left && m.left < d) return { k: 'aus', html: `<span class="tag bad">ausgetreten ${fmt(m.left)}</span>` };
   if (m.left) return { k: 'gek', html: `<span class="tag warn">gekündigt zum ${fmt(m.left)}</span>` };
   if (m.joined && m.joined > d) return { k: 'neu', html: `<span class="tag ok">ab ${fmt(m.joined)}</span>` };
@@ -469,6 +469,7 @@ function viewMem() {
     if (ui.memShow === 'aktiv' && k === 'aus') return false;
     if (ui.memShow === 'gek' && k !== 'gek') return false;
     if (ui.memShow === 'gast' && k !== 'gast') return false;
+    if (ui.memShow !== 'gast' && ui.memShow !== 'alle' && k === 'gast') return false; // Probetrainings stehen oben in eigenem Bereich
     if (ui.memShow === 'aus' && k !== 'aus') return false;
     if (q && !(fullName(m) + ' ' + (m.phone || '') + ' ' + (m.email || '')).toLowerCase().includes(q)) return false;
     if (ui.memCourse && !currentEnrollments(m, d).some(e => e.courseId === ui.memCourse)) return false;
@@ -477,9 +478,11 @@ function viewMem() {
   const dups = findDuplicates();
   let h = `<h2>Mitglieder</h2>${dups.length ? `<div class="note"><b>Mögliche Doppelte (${dups.length}):</b> ${dups.slice(0, 8).map(([a, b]) => `<span style="white-space:nowrap">${esc(fullName(a))} ↔ ${esc(fullName(b))} <button class="btn sm" data-act="mergePair" data-a="${a.id}" data-b="${b.id}">Prüfen</button></span>`).join(' · ')}${dups.length > 8 ? ' …' : ''}</div>` : ''}<div class="bar">
     <input id="memQ" class="grow" placeholder="Suchen…" value="${esc(ui.memQ)}">
-    <select id="memShow">${[['aktiv', 'Aktive + Gekündigte'], ['gek', 'Nur Gekündigte'], ['gast', 'Probetraining'], ['aus', 'Ausgetreten'], ['alle', 'Alle']].map(([k, l]) => `<option value="${k}" ${ui.memShow === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+    <select id="memShow">${[['aktiv', 'Aktive + Gekündigte'], ['gek', 'Nur Gekündigte'], ['gast', 'Probetrainings (auch erledigte)'], ['aus', 'Ausgetreten'], ['alle', 'Alle']].map(([k, l]) => `<option value="${k}" ${ui.memShow === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <select id="memCourse"><option value="">Alle Kurse</option>${activeCourses().map(c => `<option value="${c.id}" ${ui.memCourse === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
     <button class="btn pri" data-act="memNew">+ Mitglied</button></div>`;
+  const ts = trialSection(q);
+  h += ts + (ts ? `<h3 style="margin:18px 0 8px">Mitglieder (${ms.length})</h3>` : '');
   if (!ms.length) return h + `<div class="empty">Keine Einträge.</div>`;
   h += `<div class="tw"><table><thead><tr><th>Name</th><th>Kurs(e)</th><th>Status</th><th class="noprint"></th></tr></thead><tbody>`;
   for (const m of ms) {
@@ -495,6 +498,25 @@ function viewMem() {
       </td></tr>`;
   }
   return h + `</tbody></table></div><p class="muted">${ms.length} Einträge</p>`;
+}
+
+// Kurse, in denen jemand (z. B. beim Probetraining) abgehakt wurde, mit Anzahl
+function attendedCourses(m) {
+  const n = {};
+  for (const s of db.sessions) if (s.att[m.id] === 'a') n[s.courseId] = (n[s.courseId] || 0) + 1;
+  return Object.entries(n).map(([cid, k]) => ({ c: course(cid), k })).filter(x => x.c);
+}
+// Bereich oben in „Mitglieder“: Probetrainings, die noch nicht Mitglied sind
+function trialSection(q) {
+  const gs = db.members.filter(m => m.guest && !m.trialEnd && (!q || fullName(m).toLowerCase().includes(q))).sort((a, b) => (b.trialOn || '').localeCompare(a.trialOn || ''));
+  if (!gs.length) return '';
+  return sec('trial', `Probetraining – noch kein Mitglied (${gs.length})`, `<p class="muted" style="margin-top:0">Erst „Als Mitglied übernehmen“, wenn die Person in der Mitgliedssoftware eingetragen ist. Bis dahin zählen sie nicht als Mitglied und sind keinem Kurs zugeordnet.</p>
+    <div class="tw"><table><thead><tr><th>Name</th><th>Probetraining</th><th>Im Kurs</th><th class="noprint"></th></tr></thead><tbody>
+    ${gs.map(m => { const ac = attendedCourses(m); return `<tr><td><b>${esc(fullName(m))}</b><br><span class="muted">${[m.birthDate ? `${age(m.birthDate)} J.` : '', m.phone ? esc(m.phone) : '', m.email ? esc(m.email) : ''].filter(Boolean).join('<br>')}</span></td>
+      <td>${fmt(m.trialOn)}<br><span class="muted">vor ${Math.max(0, daysBetween(m.trialOn, today()))} Tagen</span></td>
+      <td>${ac.length ? ac.map(x => `<span class="tag">${esc(x.c.name)}${x.k > 1 ? ' · ' + x.k + '×' : ''}</span>`).join(' ') : '<span class="muted">–</span>'}</td>
+      <td class="noprint acts-cell"><button class="btn sm pri" data-act="trialTake" data-id="${m.id}">Als Mitglied übernehmen</button><button class="btn sm" data-act="memEdit" data-id="${m.id}">Bearbeiten</button><button class="btn sm" data-act="trialEnd" data-id="${m.id}">Kein Interesse</button></td></tr>`; }).join('')}
+    </tbody></table></div>`);
 }
 
 function courseOptions(sel, withNone) {
@@ -573,13 +595,15 @@ function memDialog(id) {
 function moveDialog(id) {
   const m = member(id);
   const cur = currentEnrollments(m);
-  openDialog(`<h2>Kurswechsel – ${esc(fullName(m))}</h2>
+  const pre = m.guest ? ((attendedCourses(m).sort((a, b) => b.k - a.k)[0] || {}).c || {}).id || '' : '';
+  openDialog(`<h2>${m.guest ? 'Als Mitglied übernehmen' : 'Kurswechsel'} – ${esc(fullName(m))}</h2>
+    ${m.guest ? '<p class="muted" style="margin:0">Die Person wird Mitglied und dem Kurs zugeordnet. Das Datum gilt als Eintritt.</p>' : ''}
     <label class="f">Aktion<select name="mode" id="mvMode">
       ${cur.length ? '<option value="wechsel">Kurs wechseln</option>' : ''}
       <option value="zusatz">${cur.length ? 'Zusätzlichen Kurs belegen' : 'In Kurs eintragen'}</option>
       ${cur.length ? '<option value="ende">Aus Kurs austragen (bleibt Mitglied)</option>' : ''}</select></label>
     ${cur.length ? `<label class="f">Bisheriger Kurs<select name="fromEnr">${cur.map(e => `<option value="${e.id}">${esc(courseLabel(course(e.courseId)))} (seit ${fmt(e.from)})</option>`).join('')}</select></label>` : ''}
-    <label class="f" id="mvTo">Neuer Kurs<select name="courseId">${courseOptions(cur[0] ? '' : '', false)}</select></label>
+    <label class="f" id="mvTo">${m.guest ? 'Kurs' : 'Neuer Kurs'}<select name="courseId">${courseOptions(pre, false)}</select></label>
     <label class="f">Gültig ab<input type="date" name="date" value="${today()}" required></label>
     <div class="acts"><button class="btn" value="cancel" formnovalidate>Abbrechen</button><button class="btn pri" value="ok">Übernehmen</button></div>`,
   async d => {
@@ -1926,6 +1950,8 @@ document.addEventListener('click', async e => {
     case 'crsNew': crsDialog(); break;
     case 'crsEdit': crsDialog(id); break;
     case 'mergePair': mergeDialog(b.dataset.a, b.dataset.b); break;
+    case 'trialTake': moveDialog(id); break;
+    case 'trialEnd': { const m = member(id); if (m && await ask(`${fullName(m)}: kein Interesse nach dem Probetraining?\n\nDie Person verschwindet aus diesem Bereich, zählt in der Auswertung aber weiter als Probetraining.`, { ok: 'Kein Interesse' })) { m.trialEnd = today(); save(); render(); } break; }
     case 'enrEdit': $('#dlg').close(); setTimeout(() => enrDialog(id), 0); break;
     case 'examNew': examDialog(); break;
     case 'examEdit': examDialog(ui.examId); break;
@@ -2051,7 +2077,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v34'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v35'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
