@@ -57,6 +57,9 @@ Das Fenster muss offen bleiben, solange abgeglichen werden soll.
 ## Löschschutz (PIN)
 „Alle Daten auf diesem Gerät löschen“ geht nur mit PIN. Die PIN (4–8 Ziffern) wird unter **Einstellungen → Löschschutz (PIN)** festgelegt und über den Rechner auf alle Geräte verteilt; gespeichert wird nur ein Prüfwert, nicht die PIN. Ändern nur mit der alten PIN. **PIN vergessen?** Zurücksetzen mit dem Zugangscode aus dem Server-Fenster (Gerät muss mit dem Rechner verbunden sein).
 
+## Probetrainings
+Probetrainings stehen unter **Mitglieder** oben in einem eigenen Bereich „Probetraining – noch kein Mitglied“ (Datum, besuchter Kurs, Kontakt) und zählen nicht als Mitglieder. **Als Mitglied übernehmen** erst, wenn die Person in der Mitgliedssoftware eingetragen ist: Der Kurs des Probetrainings ist vorgewählt, das Datum gilt als Eintritt. **Kein Interesse** nimmt die Person aus dem Bereich; in der Auswertung („Probetrainings, davon angemeldet“) bleibt sie erhalten.
+
 ## Doppelte Einträge
 Unterscheidet sich die Schreibweise (z. B. „Ana Lilly Müller“ und „Ana-Lilly Mueller“), legt ein Import die Person neu an. Die Mitgliederliste zeigt dann oben **„Mögliche Doppelte“** (ähnlicher Name oder gleicher Geburtstag bei ähnlichem Vornamen; Zwillinge werden nicht gemeldet). **Prüfen → Zusammenführen** überträgt Kurse, Anwesenheiten, Prüfungsanmeldungen, Warteliste und fehlende Angaben auf einen Eintrag und löscht den anderen. **„Keine Doppelten“** blendet ein Paar dauerhaft aus. Über **Bearbeiten → Zusammenführen…** lassen sich auch nicht erkannte Paare von Hand zusammenführen.
 
