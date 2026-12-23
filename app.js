@@ -1188,7 +1188,7 @@ function viewExam() {
       <td><span class="tag ${i.state === 'ready' ? 'ok' : i.state === 'wait' || i.state === 'max' ? '' : 'warn'}">${esc(i.label)}</span></td>
       <td style="white-space:nowrap">${m.beltLength ? m.beltLength + ' cm' : '<span class="muted">– cm</span>'}<br>${m.hasPass ? '<span class="muted">Pass ✓</span>' : '<span class="tag warn">Pass fehlt</span>'}</td>
       <td class="noprint acts-cell">${ex && i.next ? (en ? `<button class="btn sm" data-act="entryEdit" data-id="${en.id}" title="Anmeldung bearbeiten">Angemeldet ✓</button>` : `<button class="btn sm ${i.state === 'ready' ? 'pri' : ''}" data-act="examReg" data-id="${m.id}">Anmelden</button>`) : ''}
-        <button class="btn sm" data-act="examMem" data-id="${m.id}">Gurt ändern</button></td></tr>`; }).join('')}
+        <button class="btn sm" data-act="examMem" data-id="${m.id}">Bearbeiten</button></td></tr>`; }).join('')}
     </tbody></table></div>`;
   h += sec('pl', `Prüflinge (${ms.length}) <span class="muted secsub">bereit ${cnt('ready')} · noch warten ${cnt('wait')} · zu wenig Training ${cnt('train')} · länger nicht da ${infos.filter(x => x.i.away).length}</span>`, pl);
   // Gewählte Prüfung: erst Zusammenfassung und Knöpfe, dann Teilnehmer, ganz unten die Gurtbestellung
@@ -2051,7 +2051,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v33'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v34'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
