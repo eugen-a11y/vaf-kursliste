@@ -937,7 +937,7 @@ function holidayCard() {
   return `<div class="card"><h3 style="margin-top:0">Ferien und Feiertage</h3>
     <p>An diesen Tagen finden keine Kurse statt: kein Abhaken nötig, keine Wertung als „fehlt“ oder „länger nicht da“, und in der Auswertung zählen sie nicht als geplanter Termin.</p>
     <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px"><input type="checkbox" data-act="holFt" ${cf.feiertage ? 'checked' : ''} style="min-height:auto;width:22px;height:22px"> Gesetzliche Feiertage in Hamburg (werden automatisch berechnet)</label>
-    <div class="bar"><button class="btn pri" data-act="holTpl">Hamburger Ferien 2026/2027 eintragen</button><button class="btn" data-act="holLoad">Online laden (weitere Jahre)</button>
+    <div class="bar"><button class="btn pri" data-act="holTpl">Hamburger Ferien 2026–2030 eintragen</button><button class="btn" data-act="holLoad">Online laden (weitere Jahre)</button>
       <span class="muted">Hinterlegt laut schulferien.org; „Online laden“ holt die Termine aus der OpenHolidays-Datenbank.</span></div>
     ${hs.length ? `<div class="tw"><table><thead><tr><th>Ferien</th><th>von</th><th>bis</th><th class="n">Tage</th><th></th></tr></thead><tbody>
       ${hs.map(h => `<tr><td>${esc(h.name || 'Ferien')}</td><td>${fmt(h.from)}</td><td>${fmt(h.to)}</td><td class="n">${days(h)}</td><td style="text-align:right"><button class="btn sm bad" data-act="holDel" data-i="${h.i}">Löschen</button></td></tr>`).join('')}
@@ -945,17 +945,24 @@ function holidayCard() {
     <div class="row" style="grid-template-columns:2fr 1fr 1fr auto;align-items:end"><label class="f">Bezeichnung<input id="holName" placeholder="z. B. Herbstferien"></label>
       <label class="f">von<input id="holFrom" type="date"></label><label class="f">bis<input id="holTo" type="date"></label><button class="btn" data-act="holAdd">Hinzufügen</button></div></div>`;
 }
-// Hamburger Schulferien 2026/2027 laut schulferien.org (Herbst und Weihnachten 2026 auch laut hamburg.de). Neue Jahre hier ergänzen.
+// Hamburger Schulferien laut schulferien.org (Herbst und Weihnachten 2026 auch laut hamburg.de). Neue Jahre hier ergänzen.
+// Stand: Herbst- und Weihnachtsferien 2030 sowie 2031 waren noch nicht veröffentlicht.
 const HH_FERIEN = [
   ['Halbjahrespause', '2026-01-30', '2026-01-30'], ['Frühjahrsferien', '2026-03-02', '2026-03-13'], ['Pfingstferien', '2026-05-11', '2026-05-15'],
   ['Sommerferien', '2026-07-09', '2026-08-19'], ['Herbstferien', '2026-10-19', '2026-10-30'], ['Weihnachtsferien', '2026-12-21', '2027-01-01'],
   ['Halbjahrespause', '2027-01-29', '2027-01-29'], ['Frühjahrsferien', '2027-03-01', '2027-03-12'], ['Pfingstferien', '2027-05-07', '2027-05-15'],
-  ['Sommerferien', '2027-07-01', '2027-08-11'], ['Herbstferien', '2027-10-11', '2027-10-22'], ['Weihnachtsferien', '2027-12-20', '2027-12-31']
+  ['Sommerferien', '2027-07-01', '2027-08-11'], ['Herbstferien', '2027-10-11', '2027-10-22'], ['Weihnachtsferien', '2027-12-20', '2027-12-31'],
+  ['Halbjahrespause', '2028-01-28', '2028-01-28'], ['Frühjahrsferien', '2028-03-06', '2028-03-17'], ['Pfingstferien', '2028-05-22', '2028-05-26'],
+  ['Sommerferien', '2028-07-03', '2028-08-11'], ['Herbstferien', '2028-10-02', '2028-10-13'], ['Beweglicher Ferientag', '2028-10-30', '2028-10-30'], ['Weihnachtsferien', '2028-12-18', '2028-12-31'],
+  ['Halbjahrespause', '2029-02-02', '2029-02-02'], ['Frühjahrsferien', '2029-03-05', '2029-03-16'], ['Pfingstferien', '2029-05-11', '2029-05-18'],
+  ['Sommerferien', '2029-07-02', '2029-08-10'], ['Herbstferien', '2029-10-01', '2029-10-12'], ['Weihnachtsferien', '2029-12-21', '2030-01-04'],
+  ['Halbjahrespause', '2030-02-01', '2030-02-01'], ['Frühjahrsferien', '2030-03-04', '2030-03-15'], ['Pfingstferien', '2030-05-20', '2030-05-24'], ['Beweglicher Ferientag', '2030-05-31', '2030-05-31'],
+  ['Sommerferien', '2030-07-04', '2030-08-14']
 ].map(([name, from, to]) => ({ name, from, to, src: 'vorlage' }));
 async function holTemplate() {
-  if (!(await ask(`Hamburger Schulferien 2026 und 2027 eintragen?\n\n${HH_FERIEN.map(h => `${h.name}: ${fmt(h.from)}${h.to !== h.from ? ' – ' + fmt(h.to) : ''}`).join('\n')}\n\nQuelle: schulferien.org. Bisher geladene Termine werden ersetzt, selbst eingetragene bleiben.`, { ok: 'Eintragen' }))) return;
+  if (!(await ask(`Hamburger Schulferien 2026 bis Sommer 2030 eintragen?\n\n${HH_FERIEN.map(h => `${h.name}: ${fmt(h.from)}${h.to !== h.from ? ' – ' + fmt(h.to) : ''}`).join('\n')}\n\nQuelle: schulferien.org. Herbst- und Weihnachtsferien 2030 und alles ab 2031 sind noch nicht veröffentlicht. Bisher geladene Termine werden ersetzt, selbst eingetragene bleiben.`, { ok: 'Eintragen' }))) return;
   const r = settingsRec(); r.holidays = [...(r.holidays || []).filter(h => h.src !== 'openholidays' && h.src !== 'vorlage'), ...HH_FERIEN];
-  save(); render(); toast('Hamburger Ferien 2026/2027 eingetragen');
+  save(); render(); toast(`${HH_FERIEN.length} Ferientermine eingetragen`);
 }
 function holAdd() {
   const name = $('#holName').value.trim() || 'Ferien', from = $('#holFrom').value, to = $('#holTo').value || from;
@@ -977,7 +984,7 @@ async function loadHolidays() {
     list = data.map(h => ({ name: ((h.name || []).find(n => /^de/i.test(n.language)) || (h.name || [])[0] || {}).text || 'Ferien', from: String(h.startDate).slice(0, 10), to: String(h.endDate).slice(0, 10), src: 'openholidays' }))
       .filter(h => /^\d{4}-\d\d-\d\d$/.test(h.from) && /^\d{4}-\d\d-\d\d$/.test(h.to) && h.to >= h.from).sort((a, b) => a.from.localeCompare(b.from));
   } catch (e) {
-    if (await ask(`Die Ferien konnten nicht online geladen werden (${e.name === 'AbortError' ? 'keine Antwort' : e.message}).\n\nStattdessen die hinterlegten Hamburger Ferien 2026/2027 verwenden?`, { ok: 'Hinterlegte verwenden' })) holTemplate();
+    if (await ask(`Die Ferien konnten nicht online geladen werden (${e.name === 'AbortError' ? 'keine Antwort' : e.message}).\n\nStattdessen die hinterlegten Hamburger Ferien (2026 bis Sommer 2030) verwenden?`, { ok: 'Hinterlegte verwenden' })) holTemplate();
     return;
   }
   if (!list.length) { say('Der Dienst hat keine Ferientermine für Hamburg geliefert. Bitte von Hand eintragen.'); return; }
@@ -1972,7 +1979,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v24'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v25'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
