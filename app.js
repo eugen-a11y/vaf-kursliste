@@ -933,17 +933,20 @@ function settingsRec() { let r = db.settings.find(x => x.id === 'main'); if (!r)
 // ---------- Ferien und Feiertage ----------
 function holidayCard() {
   const cf = cfg(), hs = [...(cf.holidays || [])].map((h, i) => ({ ...h, i })).sort((a, b) => a.from.localeCompare(b.from));
-  const days = h => daysBetween(h.from, h.to) + 1;
-  return `<div class="card"><h3 style="margin-top:0">Ferien und Feiertage</h3>
-    <p>An diesen Tagen finden keine Kurse statt: kein Abhaken nötig, keine Wertung als „fehlt“ oder „länger nicht da“, und in der Auswertung zählen sie nicht als geplanter Termin.</p>
+  const days = h => daysBetween(h.from, h.to) + 1, t = today();
+  const now = hs.find(h => h.from <= t && h.to >= t), next = hs.find(h => h.from > t);
+  const sub = `${hs.length} Ferientermine${now ? ` · jetzt: ${esc(now.name)} bis ${fmt(now.to)}` : next ? ` · nächste: ${esc(next.name)} ab ${fmt(next.from)}` : ''}`;
+  let lastY = '';
+  return `<div class="card" style="padding:0;border:0;box-shadow:none;background:none">${sec('hol', `Ferien und Feiertage <span class="muted secsub">${sub}</span>`, `
+    <p style="margin-top:0">An diesen Tagen finden keine Kurse statt: kein Abhaken nötig, keine Wertung als „fehlt“ oder „länger nicht da“, und in der Auswertung zählen sie nicht als geplanter Termin.</p>
     <label style="display:flex;align-items:center;gap:8px;margin-bottom:10px"><input type="checkbox" data-act="holFt" ${cf.feiertage ? 'checked' : ''} style="min-height:auto;width:22px;height:22px"> Gesetzliche Feiertage in Hamburg (werden automatisch berechnet)</label>
     <div class="bar"><button class="btn pri" data-act="holTpl">Hamburger Ferien 2026–2030 eintragen</button><button class="btn" data-act="holLoad">Online laden (weitere Jahre)</button>
       <span class="muted">Hinterlegt laut schulferien.org; „Online laden“ holt die Termine aus der OpenHolidays-Datenbank.</span></div>
     ${hs.length ? `<div class="tw"><table><thead><tr><th>Ferien</th><th>von</th><th>bis</th><th class="n">Tage</th><th></th></tr></thead><tbody>
-      ${hs.map(h => `<tr><td>${esc(h.name || 'Ferien')}</td><td>${fmt(h.from)}</td><td>${fmt(h.to)}</td><td class="n">${days(h)}</td><td style="text-align:right"><button class="btn sm bad" data-act="holDel" data-i="${h.i}">Löschen</button></td></tr>`).join('')}
+      ${hs.map(h => (h.from.slice(0, 4) !== lastY ? `<tr><td colspan="5" class="grp">${lastY = h.from.slice(0, 4)}</td></tr>` : '') + `<tr><td>${esc(h.name || 'Ferien')}</td><td>${fmt(h.from)}</td><td>${fmt(h.to)}</td><td class="n">${days(h)}</td><td style="text-align:right"><button class="btn sm bad" data-act="holDel" data-i="${h.i}">Löschen</button></td></tr>`).join('')}
     </tbody></table></div>` : '<p class="muted">Noch keine Ferien eingetragen.</p>'}
     <div class="row" style="grid-template-columns:2fr 1fr 1fr auto;align-items:end"><label class="f">Bezeichnung<input id="holName" placeholder="z. B. Herbstferien"></label>
-      <label class="f">von<input id="holFrom" type="date"></label><label class="f">bis<input id="holTo" type="date"></label><button class="btn" data-act="holAdd">Hinzufügen</button></div></div>`;
+      <label class="f">von<input id="holFrom" type="date"></label><label class="f">bis<input id="holTo" type="date"></label><button class="btn" data-act="holAdd">Hinzufügen</button></div>`, false)}</div>`;
 }
 // Hamburger Schulferien laut schulferien.org (Herbst und Weihnachten 2026 auch laut hamburg.de). Neue Jahre hier ergänzen.
 // Stand: Herbst- und Weihnachtsferien 2030 sowie 2031 waren noch nicht veröffentlicht.
@@ -1979,7 +1982,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v25'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v26'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
