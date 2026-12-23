@@ -3,7 +3,7 @@
    Alle Daten liegen nur im Browser des Geräts (localStorage). Sicherung über "Daten". */
 
 const KEY = 'kursliste.v1';
-const APP_VERSION = 'kursliste-v38'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v39'; // gleiche Nummer wie CACHE in sw.js
 const DAYS = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 
@@ -242,6 +242,8 @@ const course = id => db.courses.find(c => c.id === id);
 const member = id => db.members.find(m => m.id === id);
 const fullName = m => [m.lastName, m.firstName].filter(Boolean).join(', ');
 const byName = (a, b) => fullName(a).localeCompare(fullName(b), 'de');
+// Kurzes letztes Wort (z. B. „J.“, „Mo“) nicht allein in die nächste Zeile rutschen lassen
+const nbTail = t => { const e = esc(t); const m = e.match(/^(.*?)(\S+ \S{1,3})$/); return m ? `${m[1]}<span style="white-space:nowrap">${m[2]}</span>` : e; };
 // Anwesenheitsliste: „Vorname Nachname“, sortiert nach Vorname
 const firstLast = m => [m.firstName, m.lastName].filter(Boolean).join(' ');
 const byFirst = (a, b) => firstLast(a).localeCompare(firstLast(b), 'de');
@@ -1534,7 +1536,7 @@ function viewRep() {
   </div>
   <h3>Kurse <button class="btn sm noprint" data-act="csv" data-t="courses">CSV</button></h3>
   <div class="tw"><table><thead><tr><th>Kurs</th><th class="n">Teiln. Beginn</th><th class="n">Teiln. Ende</th><th class="n">Zugänge</th><th class="n">Abgänge</th><th class="n">Kündigungen</th><th class="n">Geplant</th><th class="n">Erfasst</th><th class="n">Ø anwesend</th><th class="n">Quote</th></tr></thead><tbody>
-  ${r.perCourse.map(p => `<tr><td>${esc(p.c.name)}</td><td class="n">${p.start}</td><td class="n">${p.end}</td><td class="n">${p.enrIn}</td><td class="n">${p.enrOut}</td><td class="n">${p.kc}</td><td class="n">${p.planned ?? '–'}</td><td class="n">${p.n}${p.missing.length ? `<br><span class="tag warn" title="${esc(p.missing.map(fmt).join(', '))}">${p.missing.length} nicht erfasst</span>` : ''}</td><td class="n">${p.n ? num1(p.avg) : '–'}</td><td class="n">${pct(p.present, p.expected)}</td></tr>`).join('')}
+  ${r.perCourse.map(p => `<tr><td>${nbTail(p.c.name)}</td><td class="n">${p.start}</td><td class="n">${p.end}</td><td class="n">${p.enrIn}</td><td class="n">${p.enrOut}</td><td class="n">${p.kc}</td><td class="n">${p.planned ?? '–'}</td><td class="n">${p.n}${p.missing.length ? `<br><span class="tag warn" title="${esc(p.missing.map(fmt).join(', '))}">${p.missing.length} nicht erfasst</span>` : ''}</td><td class="n">${p.n ? num1(p.avg) : '–'}</td><td class="n">${pct(p.present, p.expected)}</td></tr>`).join('')}
   </tbody></table></div>`;
   if (r.months.length) h += `<h3>Monatsverlauf (Ø Anwesende je Termin) <button class="btn sm noprint" data-act="csv" data-t="months">CSV</button></h3>
   <div class="tw"><table><thead><tr><th>Monat</th>${r.cs.map(c => `<th class="n">${esc(c.name)}</th>`).join('')}<th class="n">Zugänge</th><th class="n">Kündigungen</th></tr></thead><tbody>
