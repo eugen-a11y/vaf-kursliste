@@ -394,7 +394,7 @@ function backupHint() {
 // ---------- Anwesenheit ----------
 function viewAtt() {
   const cs = activeCourses();
-  if (!cs.length) return `<h2>Anwesenheit</h2><div class="empty">Noch keine Kurse angelegt.<br><br><button class="btn pri" data-act="go" data-tab="crs">Kurs anlegen</button> oder <button class="btn" data-act="go" data-tab="dat">Excel-Liste importieren</button><br><br><button class="btn" data-act="sample">Beispieldaten zum Ausprobieren laden</button></div>`;
+  if (!cs.length) return `<h2>Anwesenheit</h2><div class="empty">Noch keine Kurse angelegt.<br><br><button class="btn pri" data-act="go" data-tab="crs">Kurs anlegen</button> oder <button class="btn" data-act="go" data-tab="dat">Excel-Liste importieren</button></div>`;
   const wd = weekday(ui.attDate);
   if (!ui.attCourse || !course(ui.attCourse)) ui.attCourse = (cs.find(x => onDay(x, wd)) || cs[0]).id;
   const c = course(ui.attCourse);
@@ -791,6 +791,60 @@ function fillDialog(wid, date) {
     Object.assign(w, { status: 'aufgenommen', doneOn: d.date, memberId: mm.id });
     toast(`${fullName(mm)} aufgenommen`);
   });
+}
+
+// ---------- Löschschutz per PIN ----------
+// Gespeichert wird nur ein Prüfwert (cyrb53), nicht die PIN. Schutz vor versehentlichem Löschen, keine Verschlüsselung.
+function cyrb53(str, seed = 0) {
+  let h1 = 0xdeadbeef ^ seed, h2 = 0x41c6ce57 ^ seed;
+  for (let i = 0; i < str.length; i++) { const ch = str.charCodeAt(i); h1 = Math.imul(h1 ^ ch, 2654435761); h2 = Math.imul(h2 ^ ch, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
+const pinHash = pin => cyrb53('kursliste-pin|' + String(pin).trim(), 7);
+const validPin = p => /^\d{4,8}$/.test(p);
+// Fragt eine oder zwei PIN-Eingaben ab. Ergebnis: { a, b, act } oder null bei Abbruch
+function pinDialog(title, { twice = false, hint = '', forgot = false, code = false } = {}) {
+  return new Promise(res => {
+    const d = $('#ask');
+    const inp = (id, l) => code ? `<label class="f">${l}<input id="${id}" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" style="font-size:20px;letter-spacing:.1em"></label>`
+      : `<label class="f">${l}<input id="${id}" type="password" inputmode="numeric" autocomplete="off" maxlength="8" style="font-size:22px;letter-spacing:.3em"></label>`;
+    d.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2>${hint ? `<p class="muted" style="margin:0">${esc(hint)}</p>` : ''}${inp('pinA', code ? 'Zugangscode' : 'PIN (4–8 Ziffern)')}${twice ? inp('pinB', 'PIN wiederholen') : ''}
+      <div class="acts"><button class="btn pri" value="yes" style="order:3">OK</button><button class="btn" value="" style="order:2">Abbrechen</button>${forgot ? '<button class="btn" value="forgot" formnovalidate style="order:0">PIN vergessen?</button><span class="grow" style="order:1"></span>' : ''}</div></form>`;
+    d.onclose = () => res(d.returnValue ? { act: d.returnValue, a: ($('#pinA') || {}).value || '', b: ($('#pinB') || {}).value || '' } : null);
+    d.returnValue = ''; d.showModal(); setTimeout(() => { const x = $('#pinA'); if (x) x.focus(); }, 50);
+  });
+}
+async function pinSet() {
+  const r = await pinDialog('PIN festlegen', { twice: true, hint: 'Die PIN schützt „Alle Daten löschen“ auf allen verbundenen Geräten. Bitte gut merken.' });
+  if (!r) return;
+  if (!validPin(r.a)) { say('Die PIN muss aus 4 bis 8 Ziffern bestehen.'); return; }
+  if (r.a !== r.b) { say('Die beiden Eingaben stimmen nicht überein.'); return; }
+  settingsRec().pinHash = pinHash(r.a); save(); render(); toast('PIN festgelegt');
+}
+async function pinChange() {
+  const o = await pinDialog('Alte PIN eingeben', { forgot: true });
+  if (!o) return;
+  if (o.act === 'forgot') return pinForgot();
+  if (pinHash(o.a) !== cfg().pinHash) { say('Die PIN ist falsch.'); return; }
+  pinSet();
+}
+async function pinForgot() {
+  if (!sync.on) { say('Zurücksetzen geht nur, wenn dieses Gerät mit dem Rechner verbunden ist: Dann bestätigst du mit dem Zugangscode aus dem Server-Fenster.'); return; }
+  const r = await pinDialog('PIN zurücksetzen', { code: true, hint: 'Zur Bestätigung den Zugangscode aus dem Server-Fenster am Rechner eingeben (Buchstaben und Ziffern).' });
+  if (!r) return;
+  if (normToken(r.a) !== normToken(sync.token)) { say('Der Zugangscode stimmt nicht.'); return; }
+  delete settingsRec().pinHash; save(); render(); toast('PIN entfernt – bitte neu festlegen');
+}
+// Vor dem Löschen: PIN muss festgelegt sein und stimmen
+async function pinGate() {
+  if (!cfg().pinHash) { say('Zum Schutz vor versehentlichem Löschen bitte zuerst unter „Löschschutz (PIN)“ eine PIN festlegen.'); return false; }
+  const r = await pinDialog('PIN eingeben', { hint: 'Zum Löschen aller Daten auf diesem Gerät.', forgot: true });
+  if (!r) return false;
+  if (r.act === 'forgot') { pinForgot(); return false; }
+  if (pinHash(r.a) !== cfg().pinHash) { say('Die PIN ist falsch. Es wurde nichts gelöscht.'); return false; }
+  return true;
 }
 
 // Eine einzelne Kurszuordnung korrigieren (Beginn, Ende) oder löschen
@@ -1693,9 +1747,11 @@ function viewDat() {
     <button class="btn" data-act="csvTemplate">Vorlage herunterladen</button></div></div>
   <div class="card"><h3 style="margin-top:0">Export</h3>
     <div class="bar"><button class="btn" data-act="exportMembers">Mitgliederliste als CSV</button><button class="btn" data-act="exportWait">Warteliste als CSV</button></div></div>
-  <div class="card"><h3 style="margin-top:0">Zum Ausprobieren</h3>
-    <p>Lädt erfundene Beispieldaten: 6 Kurse, rund 60 Personen, Anwesenheiten seit Januar 2026, Kündigungen, Kurswechsel und Probetrainings. Ersetzt die aktuellen Daten.</p>
-    <div class="bar"><button class="btn" data-act="sample">Beispieldaten laden</button></div></div>
+  <div class="card"><h3 style="margin-top:0">Löschschutz (PIN)</h3>
+    ${cfg().pinHash ? `<p>Eine PIN ist festgelegt. Ohne sie lassen sich nicht alle Daten löschen. Sie gilt auf allen verbundenen Geräten.</p>
+      <div class="bar"><button class="btn" data-act="pinChange">PIN ändern</button><button class="btn" data-act="pinForgot">PIN vergessen?</button></div>`
+      : `<p><b>Noch keine PIN festgelegt.</b> Ohne PIN lässt sich „Alle Daten löschen“ nicht ausführen.</p>
+      <div class="bar"><button class="btn pri" data-act="pinSet">PIN festlegen</button></div>`}</div>
   <div class="card"><h3 style="margin-top:0">Alles löschen</h3>
     <div class="bar"><button class="btn bad" data-act="wipe">Alle Daten auf diesem Gerät löschen</button></div></div>`;
 }
@@ -1895,7 +1951,11 @@ document.addEventListener('click', async e => {
     case 'exportMembers': download(`mitglieder_${today()}.csv`, toCsv([['Nachname', 'Vorname', 'Geburtsdatum', 'Alter', 'Kurse', 'Eintritt', 'Kündigung eingegangen', 'Austritt', 'Grund', 'Telefon', 'E-Mail', 'Notiz'],
       ...[...db.members].sort(byName).map(m => [m.lastName, m.firstName, fmt(m.birthDate), age(m.birthDate) ?? '', currentEnrollments(m).map(x => courseLabel(course(x.courseId))).join(', '), fmt(m.joined), fmt(m.cancelledOn), fmt(m.left), m.cancelReason || '', m.phone, m.email, m.note])]), 'text/csv'); break;
     case 'startReal': if (await ask('Alle Beispieldaten löschen und mit einer leeren Liste beginnen?', { ok: 'Beispieldaten löschen', danger: true })) { db = empty(); save(); ui.tab = 'dat'; render(); toast('Leer – jetzt Kurse anlegen oder Excel-Liste importieren'); } break;
-    case 'wipe': if (sync.on) {
+    case 'pinSet': pinSet(); break;
+    case 'pinChange': pinChange(); break;
+    case 'pinForgot': pinForgot(); break;
+    case 'wipe': if (!(await pinGate())) break;
+      if (sync.on) {
         if (await ask('Dieses Gerät vom Rechner trennen und alle Daten auf diesem Gerät löschen?\n\nAuf dem Rechner bleibt alles erhalten.', { ok: 'Trennen und löschen', danger: true })) { sync = syncEmpty(); saveSync(); db = empty(); shadow = buildShadow(); save({ noStamp: true, noSync: true }); render(); syncStatus(); toast('Gerät zurückgesetzt'); }
         break;
       }
@@ -1982,7 +2042,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v26'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v28'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
