@@ -958,16 +958,16 @@ const GRADES = [
   { k: 'weiss', name: 'Weißgurt', desc: 'Weiß', c1: '#ffffff', codes: ['w', 'weiß', 'weiss', 'weißgurt', 'weissgurt'] },
   { k: 'gelb-spitze', name: '6.1 Kyu', x: 'WG Spitze', desc: 'Weiß mit gelber Spitze', c1: '#ffffff', c2: '#e3b000', s: 'tip', codes: ['6.1 kyu', '6.1', 'wg spitze', 'gelbe spitze', 'gs'] },
   { k: 'gelb-streifen', name: '6.2 Kyu', x: 'WG', desc: 'Weiß mit gelbem Streifen', c1: '#ffffff', c2: '#e3b000', s: 'stripe', codes: ['6.2 kyu', '6.2', 'wg', 'gelber streifen', 'weiß-gelb', 'weiss-gelb', 'weißgelb'] },
-  { k: 'gelb', name: '5. Kyu Gelbgurt', x: 'G', desc: 'Gelb', c1: '#e3b000', codes: ['5. kyu', '5 kyu', '5.kyu', 'g', 'gelb', 'gelbgurt'] },
+  { k: 'gelb', name: '5. Kyu', x: 'G', desc: 'Gelb', c1: '#e3b000', codes: ['5. kyu', '5 kyu', '5.kyu', 'g', 'gelb', 'gelbgurt'] },
   { k: 'orange-spitze', name: '5.1 Kyu', x: 'GO Spitze', desc: 'Gelb mit oranger Spitze', c1: '#e3b000', c2: '#e8731a', s: 'tip', codes: ['5.1 kyu', '5.1', 'go spitze', 'orange spitze'] },
   { k: 'orange-streifen', name: '5.2 Kyu', x: 'GO', desc: 'Gelb mit orangem Streifen', c1: '#e3b000', c2: '#e8731a', s: 'stripe', codes: ['5.2 kyu', '5.2', 'go', 'oranger streifen', 'gelb-orange'] },
-  { k: 'orange', name: '4. Kyu Orangegurt', x: 'O', desc: 'Orange', c1: '#e8731a', codes: ['4. kyu', '4 kyu', '4.kyu', 'o', 'orange', 'orangegurt'] },
+  { k: 'orange', name: '4. Kyu', x: 'O', desc: 'Orange', c1: '#e8731a', codes: ['4. kyu', '4 kyu', '4.kyu', 'o', 'orange', 'orangegurt'] },
   { k: 'gruen-streifen', name: '4.1 Kyu', x: 'OG', desc: 'Orange mit grünem Streifen', c1: '#e8731a', c2: '#2e8b3e', s: 'stripe', codes: ['4.1 kyu', '4.1', 'og', 'grüner streifen', 'orange-grün'] },
-  { k: 'gruen', name: '3. Kyu Grüngurt', x: 'Gr', desc: 'Grün', c1: '#2e8b3e', codes: ['3. kyu', '3 kyu', '3.kyu', 'gr', 'grün', 'gruen', 'grüngurt'] },
+  { k: 'gruen', name: '3. Kyu', x: 'Gr', desc: 'Grün', c1: '#2e8b3e', codes: ['3. kyu', '3 kyu', '3.kyu', 'gr', 'grün', 'gruen', 'grüngurt'] },
   { k: 'blau-streifen', name: '3.1 Kyu', desc: 'Grün mit blauem Streifen', c1: '#2e8b3e', c2: '#2457b3', s: 'stripe', codes: ['3.1 kyu', '3.1', 'gb', 'blauer streifen', 'grün-blau'] },
-  { k: 'blau', name: '2. Kyu Blaugurt', x: 'B', desc: 'Blau', c1: '#2457b3', codes: ['2. kyu', '2 kyu', '2.kyu', 'b', 'bl', 'blau', 'blaugurt'] },
+  { k: 'blau', name: '2. Kyu', x: 'B', desc: 'Blau', c1: '#2457b3', codes: ['2. kyu', '2 kyu', '2.kyu', 'b', 'bl', 'blau', 'blaugurt'] },
   { k: 'braun-streifen', name: '2.1 Kyu', desc: 'Blau mit braunem Streifen', c1: '#2457b3', c2: '#7a4a24', s: 'stripe', codes: ['2.1 kyu', '2.1', 'bbr', 'brauner streifen', 'blau-braun'] },
-  { k: 'braun', name: '1. Kyu Braungurt', x: 'Br', desc: 'Braun', c1: '#7a4a24', codes: ['1. kyu', '1 kyu', '1.kyu', 'br', 'braun', 'braungurt'] },
+  { k: 'braun', name: '1. Kyu', x: 'Br', desc: 'Braun', c1: '#7a4a24', codes: ['1. kyu', '1 kyu', '1.kyu', 'br', 'braun', 'braungurt'] },
   { k: 'schwarz', name: '1. Dan', desc: 'Schwarz', c1: '#111111', dan: 1, codes: ['1. dan', '1 dan', '1.dan', 's', 'schwarz', 'schwarzgurt'] },
   ...[2, 3, 4, 5].map(n => ({ k: 'dan' + n, name: `${n}. Dan`, desc: `Schwarz, ${n}. Dan`, c1: '#111111', dan: n, codes: [`${n}. dan`, `${n} dan`, `${n}.dan`] }))
 ];
@@ -2050,7 +2050,7 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v31'; // gleiche Nummer wie CACHE in sw.js
+const APP_VERSION = 'kursliste-v32'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
