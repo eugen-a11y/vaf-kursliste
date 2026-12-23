@@ -3,6 +3,7 @@
    Alle Daten liegen nur im Browser des Geräts (localStorage). Sicherung über "Daten". */
 
 const KEY = 'kursliste.v1';
+const APP_VERSION = 'kursliste-v38'; // gleiche Nummer wie CACHE in sw.js
 const DAYS = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
 
@@ -423,14 +424,14 @@ function viewAtt() {
   const extra = Object.keys(att).map(member).filter(m => m && !ids.has(m.id)).sort(byFirst);
   if (c.day !== '' && c.day != null && +c.day !== wd) h += `<div class="note">${esc(c.name)} findet normalerweise ${DAYS[c.day]}s statt.</div>`;
   const nA = Object.values(att).filter(v => v === 'a').length, nE = Object.values(att).filter(v => v === 'e').length;
-  h += `<div class="bar"><span class="sum grow">Anwesend <b>${nA}</b> von ${list.length}${nE ? ` · entschuldigt <b>${nE}</b>` : ''}${extra.length ? ` · Gäste <b>${extra.length}</b>` : ''}</span>
+  h += `<div class="bar"><span class="sum grow" id="attSum">${attSumHtml(att, list.length, extra.length)}</span>
     <button class="btn" data-act="allPresent">Alle anwesend</button>
     <button class="btn" data-act="addGuest">+ Gast / Probetraining</button>
-    ${s ? '<button class="btn bad" data-act="delSession">Termin löschen</button>' : ''}</div>`;
+    <button class="btn bad" data-act="delSession" id="delSessionBtn" style="${s ? '' : 'visibility:hidden'}">Termin löschen</button></div>`;
   if (!list.length && !extra.length) h += `<div class="empty">In diesem Kurs ist an diesem Datum niemand eingetragen.</div>`;
   const card = (m, guest) => {
     const v = att[m.id] || '';
-    return `<button class="p ${v}${m.note ? ' hasnote' : ''}" data-act="tick" data-id="${m.id}"><span class="box">${v === 'a' ? '✓' : v === 'e' ? 'E' : ''}</span>
+    return `<button class="p ${v}${m.note ? ' hasnote' : ''}${guest ? ' guest' : ''}" data-act="tick" data-id="${m.id}"><span class="box">${v === 'a' ? '✓' : v === 'e' ? 'E' : ''}</span>
       <span class="pbody">${c.exams && gradeOf(m) ? beltHtml(gradeOf(m)) : ''}<span class="nm">${esc(firstLast(m))}</span><br><span class="sub">${[
         ageNote(m, c, ui.attDate),
         // Status (anwesend/entschuldigt) zeigen Kästchen und Farbe – kein Text, damit sich die Kachelhöhe beim Antippen nicht ändert
@@ -454,11 +455,25 @@ function getSession(create) {
   if (!s && create) { s = { id: ui.attCourse + '_' + ui.attDate, courseId: ui.attCourse, date: ui.attDate, att: {} }; db.sessions.push(s); }
   return s;
 }
+// Zeile „Anwesend x von y“ (zählt nur die regulären Teilnehmer, Gäste separat)
+function attSumHtml(att, total, guests) {
+  const nA = Object.values(att).filter(v => v === 'a').length, nE = Object.values(att).filter(v => v === 'e').length;
+  return `Anwesend <b>${nA}</b> von ${total}${nE ? ` · entschuldigt <b>${nE}</b>` : ''}${guests ? ` · Gäste <b>${guests}</b>` : ''}`;
+}
+// Antippen ändert nur die angetippte Kachel und die Zählung – die übrige Liste wird nicht neu aufgebaut,
+// damit sich keine Reihe in Höhe oder Lage verändert
 function tick(id) {
   const s = getSession(true);
   const next = { '': 'a', a: 'e', e: '' }[s.att[id] || ''];
   if (next) s.att[id] = next; else delete s.att[id];
-  save(); render();
+  save();
+  const card = document.querySelector(`.grid > .p[data-id="${CSS.escape(id)}"]`);
+  if (!card) { render(); return; }
+  card.classList.remove('a', 'e'); if (next) card.classList.add(next);
+  card.querySelector('.box').textContent = next === 'a' ? '✓' : next === 'e' ? 'E' : '';
+  const total = document.querySelectorAll('.grid > .p').length - document.querySelectorAll('.grid > .p.guest').length;
+  $('#attSum').innerHTML = attSumHtml(s.att, total, document.querySelectorAll('.grid > .p.guest').length);
+  const del = $('#delSessionBtn'); if (del) del.style.visibility = '';
 }
 
 // ---------- Mitglieder ----------
@@ -1755,7 +1770,7 @@ function syncCard() {
 function viewDat() {
   const kb = Math.round(JSON.stringify(db).length / 1024);
   const cf = cfg();
-  return `<h2>Einstellungen</h2>${syncCard()}
+  return `<h2>Einstellungen <span class="muted" style="font-size:13px;font-weight:400">Version ${APP_VERSION.replace('kursliste-', '')}</span></h2>${syncCard()}
   <div class="card"><h3 style="margin-top:0">Dokumente</h3>
     <p>PDFs wie das Prüfungsprogramm. Sie werden über den Rechner auf alle verbundenen Geräte verteilt und sind auch offline lesbar. Sie liegen nicht im Internet.</p>
     ${db.docs.length ? `<div class="tw"><table><tbody>${[...db.docs].sort((a, b) => a.name.localeCompare(b.name, 'de')).map(x => `<tr><td><b>${esc(x.name)}</b><br><span class="muted">${Math.round(x.size / 1024)} KB · ${fmt(x.addedOn)}</span></td>
@@ -2078,7 +2093,6 @@ document.addEventListener('input', e => {
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 // Neue Version? Beim Öffnen und beim Zurückholen in den Vordergrund prüfen und dann neu laden.
 // Alle Daten sind sofort gespeichert; neu geladen wird nur, wenn gerade kein Dialog offen ist.
-const APP_VERSION = 'kursliste-v36'; // gleiche Nummer wie CACHE in sw.js
 async function checkUpdate() {
   if (!location.protocol.startsWith('http')) return;
   try {
